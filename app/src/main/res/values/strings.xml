@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">미로 자동 클리어</string>
+    <string name="accessibility_description">미로 게임에서 사용자가 승인한 자동 터치를 실행합니다.</string>
+</resources>
