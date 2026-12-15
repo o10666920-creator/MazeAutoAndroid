@@ -1,4 +1,4 @@
-#!/system/bin/sh
+#!/usr/bin/env sh
 # AndroidIDE lightweight Gradle launcher.
 # AndroidIDE provides the Gradle executable in its terminal environment.
 set -eu
