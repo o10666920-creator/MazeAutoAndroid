@@ -63,6 +63,42 @@ class MazeAccessibilityService : AccessibilityService() {
         if (!accepted) onResult?.invoke(false)
     }
 
+    fun pinchZoomOut(
+        centerX: Float,
+        centerY: Float,
+        startSpan: Float,
+        endSpan: Float,
+        onResult: ((Boolean) -> Unit)? = null
+    ) {
+        val halfStart = startSpan / 2f
+        val halfEnd = endSpan / 2f
+        val first = Path().apply {
+            moveTo(centerX - halfStart, centerY)
+            lineTo(centerX - halfEnd, centerY)
+        }
+        val second = Path().apply {
+            moveTo(centerX + halfStart, centerY)
+            lineTo(centerX + halfEnd, centerY)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(first, 0, 260))
+            .addStroke(GestureDescription.StrokeDescription(second, 0, 260))
+            .build()
+        val accepted = dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    onResult?.invoke(true)
+                }
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    onResult?.invoke(false)
+                }
+            },
+            null
+        )
+        if (!accepted) onResult?.invoke(false)
+    }
+
     companion object {
         @Volatile
         var instance: MazeAccessibilityService? = null

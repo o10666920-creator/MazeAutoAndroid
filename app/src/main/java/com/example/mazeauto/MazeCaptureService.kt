@@ -44,6 +44,8 @@ class MazeCaptureService : Service() {
     private var gridTapSent = false
     private var gridWaitFrames = 0
     private var mazeReadyFrames = 0
+    private var zoomGestureSent = false
+    private var zoomWaitFrames = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -70,7 +72,9 @@ class MazeCaptureService : Service() {
             gridTapSent = false
             gridWaitFrames = 0
             mazeReadyFrames = 0
-            autoPlayStatus = "미로 로딩 감지 · 화면 비율 자동 조정 중"
+            zoomGestureSent = false
+            zoomWaitFrames = 0
+            autoPlayStatus = "미로 로딩 감지 · 전체 화면 맞춤 준비"
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -310,6 +314,37 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 if (frameCount % 5L == 0L) updateNotification(autoPlayStatus)
                 return
             }
+
+            if (!zoomGestureSent) {
+                val accessibility = MazeAccessibilityService.instance
+                if (accessibility == null) {
+                    gridActivationInProgress = false
+                    autoPlayEnabled = false
+                    autoPlayStatus = "화면 축소 실패 · 접근성 서비스 연결 필요"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
+                val cx = (bounds.left + bounds.right) / 2f
+                val cy = (bounds.top + bounds.bottom) / 2f
+                val span = minOf(bounds.width, bounds.height) * 0.72f
+                zoomGestureSent = true
+                autoPlayStatus = "미로판 전체 맞춤 · 핀치 줌아웃 실행"
+                updateNotification(autoPlayStatus)
+                accessibility.pinchZoomOut(cx, cy, span, span * 0.78f) { success ->
+                    if (success) {
+                        zoomWaitFrames = 0
+                        autoPlayStatus = "화면 축소 적용 대기 · 새 프레임 확인 중"
+                    } else {
+                        // Some games do not support pinch zoom. Continue only
+                        // after reporting that the screen zoom was not applied.
+                        autoPlayStatus = "게임 화면 축소 미지원 가능 · 원본 화면으로 계속"
+                    }
+                    updateNotification(autoPlayStatus)
+                }
+                return
+            }
+            zoomWaitFrames++
+            if (zoomWaitFrames < 3) return
 
             val center = findHashButtonCenter(bitmap)
             if (center == null) {

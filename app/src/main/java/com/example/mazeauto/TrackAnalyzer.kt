@@ -45,13 +45,10 @@ object TrackAnalyzer {
             mask[i] = darkMazeInk || redMazeInk
         }
 
-        val scaleX = bounds.width.toFloat() / 840f
-        val scaleY = bounds.height.toFloat() / 840f
-        val scale = ((scaleX + scaleY) * 0.5f).coerceIn(0.5f, 3f)
-        val templateSize = 36f * scale
-        val tipOffset = templateSize * 0.38f
+        val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
+        val tipOffset = 13.68f * scale
         val step = max(1f, scale)
-        val corridor = max(2, (2.5f * scale).toInt())
+        val corridor = max(4, (5f * scale).toInt())
         val requiredRun = max(2, (2f * scale).toInt())
 
         return arrows.filter { arrow ->
@@ -61,9 +58,6 @@ object TrackAnalyzer {
                 Direction.DOWN -> 0f to 1f
                 Direction.LEFT -> -1f to 0f
             }
-
-            // ArrowVision stores template center, not its point. Start just
-            // beyond the real arrow tip so the arrowhead cannot block itself.
             val originX = arrow.x + dx * tipOffset
             val originY = arrow.y + dy * tipOffset
             val maxDistance = when (arrow.direction) {
@@ -73,28 +67,23 @@ object TrackAnalyzer {
                 Direction.RIGHT -> bounds.right - originX
             }.coerceAtLeast(0f)
 
-            var distance = 3f * scale
+            var distance = 2f * scale
             var consecutiveHits = 0
             var blocked = false
-            while (distance < maxDistance - 3f * scale && !blocked) {
+            while (distance < maxDistance - 4f * scale && !blocked) {
                 val px = (originX + dx * distance).toInt() - bounds.left
                 val py = (originY + dy * distance).toInt() - bounds.top
                 var inkAcrossRay = 0
-                var validAcrossRay = 0
-
                 for (offset in -corridor..corridor) {
                     val x = if (dx == 0f) px + offset else px
                     val y = if (dy == 0f) py + offset else py
                     if (x !in 0 until bounds.width || y !in 0 until bounds.height) continue
-                    validAcrossRay++
                     if (mask[y * bounds.width + x]) inkAcrossRay++
                 }
 
-                // A true stroke occupies several adjacent pixels and persists
-                // for multiple samples along the travel direction. Isolated
-                // antialiasing/noise does not count as a blocking line.
-                val hit = validAcrossRay > 0 && inkAcrossRay >= max(2, validAcrossRay / 3)
-                consecutiveHits = if (hit) consecutiveHits + 1 else 0
+                // Outlined tracks have a hollow center: one or both dark
+                // borders within the corridor are enough to count as a hit.
+                consecutiveHits = if (inkAcrossRay >= 1) consecutiveHits + 1 else 0
                 if (consecutiveHits >= requiredRun) blocked = true
                 distance += step
             }
