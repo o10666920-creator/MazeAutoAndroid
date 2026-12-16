@@ -18,9 +18,16 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import org.opencv.core.Rect
 import org.opencv.android.OpenCVLoader
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Color
+import android.content.ContentValues
+import android.provider.MediaStore
 
 class MazeCaptureService : Service() {
 
+    private var debugImageSaved = false
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -180,6 +187,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         try {
             val boardRect = Rect(
+                val arrows = arrowVision.detect(bitmap, boardRect)
+               if (!debugImageSaved && arrows.isNotEmpty()) {
+    debugImageSaved = saveDebugImage(bitmap, arrows)
+               }
                 bounds.left,
                 bounds.top,
                 bounds.width,
@@ -207,6 +218,69 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+    private fun saveDebugImage(
+    source: Bitmap,
+    arrows: List<DetectedArrow>
+): Boolean {
+    val output = source.copy(Bitmap.Config.ARGB_8888, true)
+    val canvas = Canvas(output)
+
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.RED
+        style = Paint.Style.STROKE
+        strokeWidth = 4f
+        textSize = 24f
+    }
+
+    for (arrow in arrows) {
+        val x = arrow.x
+        val y = arrow.y
+
+        canvas.drawCircle(x, y, 15f, paint)
+
+        val (dx, dy) = when (arrow.direction) {
+            Direction.UP -> Pair(0f, -30f)
+            Direction.RIGHT -> Pair(30f, 0f)
+            Direction.DOWN -> Pair(0f, 30f)
+            Direction.LEFT -> Pair(-30f, 0f)
+        }
+
+        canvas.drawLine(x, y, x + dx, y + dy, paint)
+        canvas.drawText(arrow.direction.name, x + 16f, y - 16f, paint)
+    }
+
+    return try {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "MazeDetection.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(
+                MediaStore.Images.Media.RELATIVE_PATH,
+                "Pictures/MazeAuto"
+            )
+        }
+
+        val uri = contentResolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values
+        ) ?: return false
+
+        val stream = contentResolver.openOutputStream(uri)
+            ?: return false
+
+        stream.use {
+            output.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
+
+        updateNotification("검출 이미지 저장 완료 · 사진 갤러리 확인")
+        true
+
+    } catch (e: Exception) {
+        updateNotification("검출 이미지 저장 실패: ${e.message}")
+        false
+    } finally {
+        output.recycle()
+    }
+    }
     private fun releaseCapture(stopProjection: Boolean) {
         virtualDisplay?.release()
         virtualDisplay = null
