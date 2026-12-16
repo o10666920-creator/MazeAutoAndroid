@@ -2,14 +2,21 @@
 package com.example.mazeauto
 
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.media.Image
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Captures screen frames and converts RGBA image data
- * into pixels for maze analysis.
- */
+data class MazeBoardBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int
+) {
+    val width: Int get() = right - left
+    val height: Int get() = bottom - top
+}
+
 object MazeFramePipeline {
 
     private val frameCount = AtomicLong(0)
@@ -27,13 +34,17 @@ object MazeFramePipeline {
     var lastFrameHeight: Int = 0
         private set
 
+    @Volatile
+    var lastBoardBounds: MazeBoardBounds? = null
+        private set
+
     private var latestPixels: IntArray? = null
 
     fun onFrame(image: Image) {
         val width = image.width
         val height = image.height
-
         val plane = image.planes.firstOrNull() ?: return
+
         val buffer: ByteBuffer = plane.buffer
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
@@ -41,10 +52,13 @@ object MazeFramePipeline {
         if (pixelStride < 4) return
 
         val pixels = IntArray(width * height)
+        val base = buffer.position()
 
         for (y in 0 until height) {
             for (x in 0 until width) {
-                val offset = y * rowStride + x * pixelStride
+                val offset = base + y * rowStride + x * pixelStride
+
+                if (offset + 3 >= buffer.limit()) continue
 
                 val r = buffer.get(offset).toInt() and 0xFF
                 val g = buffer.get(offset + 1).toInt() and 0xFF
@@ -52,29 +66,71 @@ object MazeFramePipeline {
                 val a = buffer.get(offset + 3).toInt() and 0xFF
 
                 pixels[y * width + x] =
-                    (a shl 24) or
-                    (r shl 16) or
-                    (g shl 8) or
-                    b
+                    (a shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
+
+        val bounds = detectBoardBounds(pixels, width, height)
 
         synchronized(frameLock) {
             latestPixels = pixels
             lastFrameWidth = width
             lastFrameHeight = height
             lastFrameTimestamp = System.currentTimeMillis()
+            lastBoardBounds = bounds
         }
 
         frameCount.incrementAndGet()
     }
 
-    /**
-     * Returns a bitmap snapshot of the latest captured frame.
-     */
+    private fun detectBoardBounds(
+        pixels: IntArray,
+        width: Int,
+        height: Int
+    ): MazeBoardBounds? {
+        // Find the region containing dark maze lines.
+        val step = 2
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+
+        for (y in 0 until height step step) {
+            for (x in 0 until width step step) {
+                val color = pixels[y * width + x]
+                val r = Color.red(color)
+                val g = Color.green(color)
+                val b = Color.blue(color)
+
+                val dark = r < 65 && g < 65 && b < 95
+                if (dark) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+
+        if (maxX <= minX || maxY <= minY) return null
+
+        // Reject tiny detections and UI-only regions.
+        if (maxX - minX < width / 3) return null
+        if (maxY - minY < height / 3) return null
+
+        val margin = 3
+        return MazeBoardBounds(
+            (minX - margin).coerceAtLeast(0),
+            (minY - margin).coerceAtLeast(0),
+            (maxX + margin).coerceAtMost(width - 1),
+            (maxY + margin).coerceAtMost(height - 1)
+        )
+    }
+
     fun latestBitmap(): Bitmap? {
         synchronized(frameLock) {
             val pixels = latestPixels ?: return null
+            if (lastFrameWidth <= 0 || lastFrameHeight <= 0) return null
 
             return Bitmap.createBitmap(
                 pixels,
