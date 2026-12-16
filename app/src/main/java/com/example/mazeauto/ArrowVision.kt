@@ -49,8 +49,7 @@ class ArrowVision {
             )
 
             val results = mutableListOf<DetectedArrow>()
-
-            val scales = doubleArrayOf(0.8, 1.0, 1.2)
+            val scales = doubleArrayOf(0.85, 1.0, 1.15)
 
             for (direction in Direction.values()) {
                 for (scale in scales) {
@@ -74,9 +73,12 @@ class ArrowVision {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
-                            if (score < 0.72) break
-                            val x = match.maxLoc.x + template.cols() / 2.0
-                            val y = match.maxLoc.y + template.rows() / 2.0
+                            if (score < 0.76) break
+
+                            val x = match.maxLoc.x +
+                                template.cols() / 2.0
+                            val y = match.maxLoc.y +
+                                template.rows() / 2.0
 
                             results.add(
                                 DetectedArrow(
@@ -89,7 +91,7 @@ class ArrowVision {
 
                             val cx = match.maxLoc.x.toInt()
                             val cy = match.maxLoc.y.toInt()
-                            val radius = 18
+                            val radius = 22
 
                             val x1 = (cx - radius).coerceAtLeast(0)
                             val y1 = (cy - radius).coerceAtLeast(0)
@@ -128,47 +130,77 @@ class ArrowVision {
         direction: Direction,
         scale: Double
     ): Mat {
-        val size = (23 * scale).toInt().coerceAtLeast(15)
+        val size = (36 * scale).toInt().coerceAtLeast(25)
+        val center = size / 2.0
+
         val template = Mat.zeros(
             size,
             size,
             CvType.CV_8UC1
         )
 
-        val center = size / 2.0
         val tip = size * 0.88
-        val base = size * 0.15
-        val half = size * 0.38
+        val base = size * 0.55
+        val half = size * 0.22
+        val shaftStart = size * 0.12
+        val thickness = (size * 0.12).toInt().coerceAtLeast(2)
 
-        val points = when (direction) {
-            Direction.RIGHT -> arrayOf(
-                Point(tip, center),
-                Point(base, center - half),
-                Point(base, center + half)
-            )
+        val tipPoint: Point
+        val baseA: Point
+        val baseB: Point
+        val shaftA: Point
+        val shaftB: Point
 
-            Direction.LEFT -> arrayOf(
-                Point(size - tip, center),
-                Point(size - base, center - half),
-                Point(size - base, center + half)
-            )
+        when (direction) {
+            Direction.RIGHT -> {
+                tipPoint = Point(tip, center)
+                baseA = Point(base, center - half)
+                baseB = Point(base, center + half)
+                shaftA = Point(shaftStart, center)
+                shaftB = Point(base + 1, center)
+            }
 
-            Direction.DOWN -> arrayOf(
-                Point(center, tip),
-                Point(center - half, base),
-                Point(center + half, base)
-            )
+            Direction.LEFT -> {
+                tipPoint = Point(size - tip, center)
+                baseA = Point(size - base, center - half)
+                baseB = Point(size - base, center + half)
+                shaftA = Point(size - shaftStart, center)
+                shaftB = Point(size - base - 1, center)
+            }
 
-            Direction.UP -> arrayOf(
-                Point(center, size - tip),
-                Point(center - half, size - base),
-                Point(center + half, size - base)
-            )
+            Direction.DOWN -> {
+                tipPoint = Point(center, tip)
+                baseA = Point(center - half, base)
+                baseB = Point(center + half, base)
+                shaftA = Point(center, shaftStart)
+                shaftB = Point(center, base + 1)
+            }
+
+            Direction.UP -> {
+                tipPoint = Point(center, size - tip)
+                baseA = Point(center - half, size - base)
+                baseB = Point(center + half, size - base)
+                shaftA = Point(center, size - shaftStart)
+                shaftB = Point(center, size - base - 1)
+            }
         }
 
-        val polygon = MatOfPoint(*points)
+        val polygon = MatOfPoint(
+            tipPoint,
+            baseA,
+            baseB
+        )
 
         try {
+            Imgproc.line(
+                template,
+                shaftA,
+                shaftB,
+                Scalar(255.0),
+                thickness,
+                Imgproc.LINE_8
+            )
+
             Imgproc.fillConvexPoly(
                 template,
                 polygon,
@@ -191,7 +223,7 @@ class ArrowVision {
                 hypot(
                     (it.x - arrow.x).toDouble(),
                     (it.y - arrow.y).toDouble()
-                ) < 30.0
+                ) < 32.0
             }
 
             if (!duplicate) {
