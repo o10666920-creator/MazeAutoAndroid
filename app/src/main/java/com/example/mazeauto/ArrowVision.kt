@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import org.opencv.android.Utils
 import org.opencv.core.*
 import org.opencv.imgproc.Imgproc
-import kotlin.math.*
+import kotlin.math.hypot
 
 data class DetectedArrow(
     val x: Float,
@@ -19,28 +19,22 @@ class ArrowVision {
     fun detect(bitmap: Bitmap, board: Rect): List<DetectedArrow> {
         if (bitmap.isRecycled) return emptyList()
 
-        val safeBoard = Rect(
-            board.x.coerceAtLeast(0),
-            board.y.coerceAtLeast(0),
-            board.width.coerceAtMost(bitmap.width - board.x.coerceAtLeast(0)),
-            board.height.coerceAtMost(bitmap.height - board.y.coerceAtLeast(0))
-        )
+        val left = board.x.coerceIn(0, bitmap.width)
+        val top = board.y.coerceIn(0, bitmap.height)
+        val width = board.width.coerceAtMost(bitmap.width - left)
+        val height = board.height.coerceAtMost(bitmap.height - top)
 
-        if (safeBoard.width <= 0 || safeBoard.height <= 0) {
-            return emptyList()
-        }
+        if (width <= 0 || height <= 0) return emptyList()
 
         val rgba = Mat()
         val crop = Mat()
         val gray = Mat()
         val binary = Mat()
-        val hierarchy = Mat()
-        val contours = ArrayList<MatOfPoint>()
 
         try {
             Utils.bitmapToMat(bitmap, rgba)
 
-            val roi = rgba.submat(safeBoard)
+            val roi = rgba.submat(Rect(left, top, width, height))
             roi.copyTo(crop)
             roi.release()
 
@@ -49,150 +43,143 @@ class ArrowVision {
             Imgproc.threshold(
                 gray,
                 binary,
-                90.0,
+                125.0,
                 255.0,
                 Imgproc.THRESH_BINARY_INV
             )
 
-            Imgproc.findContours(
-                binary,
-                contours,
-                hierarchy,
-                Imgproc.RETR_LIST,
-                Imgproc.CHAIN_APPROX_SIMPLE
-            )
+            val results = mutableListOf<DetectedArrow>()
 
-            val detected = mutableListOf<DetectedArrow>()
+            val scales = doubleArrayOf(0.8, 1.0, 1.2)
 
-            for (contour in contours) {
-                val area = Imgproc.contourArea(contour)
+            for (direction in Direction.values()) {
+                for (scale in scales) {
+                    val template = createTemplate(direction, scale)
+                    val result = Mat()
 
-                if (area < 12.0 || area > 500.0) continue
-
-                val points = contour.toArray()
-                if (points.size !in 3..20) continue
-
-                val curve = MatOfPoint2f(*points)
-                val approx = MatOfPoint2f()
-
-                try {
-                    val perimeter = Imgproc.arcLength(curve, true)
-
-                    Imgproc.approxPolyDP(
-                        curve,
-                        approx,
-                        perimeter * 0.08,
-                        true
-                    )
-
-                    val polygon = approx.toArray()
-                    if (polygon.size != 3) continue
-
-                    // Find the vertex farthest from the opposite edge.
-                    var tipIndex = -1
-                    var maxDistance = 0.0
-
-                    for (i in polygon.indices) {
-                        val a = polygon[(i + 1) % 3]
-                        val b = polygon[(i + 2) % 3]
-                        val p = polygon[i]
-
-                        val edgeX = b.x - a.x
-                        val edgeY = b.y - a.y
-                        val edgeLength = hypot(edgeX, edgeY)
-
-                        if (edgeLength < 3.0) continue
-
-                        val distance = abs(
-                            edgeX * (a.y - p.y) -
-                            (a.x - p.x) * edgeY
-                        ) / edgeLength
-
-                        if (distance > maxDistance) {
-                            maxDistance = distance
-                            tipIndex = i
+                    try {
+                        if (binary.cols() < template.cols() ||
+                            binary.rows() < template.rows()) {
+                            continue
                         }
-                    }
 
-                    if (tipIndex < 0 || maxDistance < 3.0) continue
-
-                    val tip = polygon[tipIndex]
-                    val a = polygon[(tipIndex + 1) % 3]
-                    val b = polygon[(tipIndex + 2) % 3]
-
-                    val baseX = (a.x + b.x) / 2.0
-                    val baseY = (a.y + b.y) / 2.0
-
-                    val dx = tip.x - baseX
-                    val dy = tip.y - baseY
-                    val length = hypot(dx, dy)
-
-                    if (length < 4.0) continue
-
-                    // Reject diagonally ambiguous triangles.
-                    val horizontalStrength = abs(dx) / length
-                    val verticalStrength = abs(dy) / length
-
-                    val direction: Direction
-                    val strength: Double
-
-                    if (horizontalStrength >= verticalStrength) {
-                        direction = if (dx > 0) {
-                            Direction.RIGHT
-                        } else {
-                            Direction.LEFT
-                        }
-                        strength = horizontalStrength
-                    } else {
-                        direction = if (dy > 0) {
-                            Direction.DOWN
-                        } else {
-                            Direction.UP
-                        }
-                        strength = verticalStrength
-                    }
-
-                    if (strength < 0.78) continue
-
-                    val moments = Imgproc.moments(contour)
-                    if (abs(moments.m00) < 0.001) continue
-
-                    val centerX =
-                        safeBoard.x + moments.m10 / moments.m00
-
-                    val centerY =
-                        safeBoard.y + moments.m01 / moments.m00
-
-                    val areaScore = (area / 60.0).coerceIn(0.0, 1.0)
-                    val confidence =
-                        (0.65 + strength * 0.25 + areaScore * 0.10)
-                            .coerceIn(0.0, 0.99)
-
-                    detected.add(
-                        DetectedArrow(
-                            centerX.toFloat(),
-                            centerY.toFloat(),
-                            direction,
-                            confidence
+                        Imgproc.matchTemplate(
+                            binary,
+                            template,
+                            result,
+                            Imgproc.TM_CCOEFF_NORMED
                         )
-                    )
 
-                } finally {
-                    curve.release()
-                    approx.release()
+                        repeat(20) {
+                            val match = Core.minMaxLoc(result)
+                            val score = match.maxVal
+
+                            if (score < 0.58) return@repeat
+
+                            val x = match.maxLoc.x + template.cols() / 2.0
+                            val y = match.maxLoc.y + template.rows() / 2.0
+
+                            results.add(
+                                DetectedArrow(
+                                    (left + x).toFloat(),
+                                    (top + y).toFloat(),
+                                    direction,
+                                    score
+                                )
+                            )
+
+                            val cx = match.maxLoc.x.toInt()
+                            val cy = match.maxLoc.y.toInt()
+                            val radius = 12
+
+                            val x1 = (cx - radius).coerceAtLeast(0)
+                            val y1 = (cy - radius).coerceAtLeast(0)
+                            val x2 = (cx + radius).coerceAtMost(
+                                result.cols() - 1
+                            )
+                            val y2 = (cy + radius).coerceAtMost(
+                                result.rows() - 1
+                            )
+
+                            if (x2 > x1 && y2 > y1) {
+                                result.submat(
+                                    y1, y2 + 1,
+                                    x1, x2 + 1
+                                ).setTo(Scalar(-1.0))
+                            }
+                        }
+                    } finally {
+                        template.release()
+                        result.release()
+                    }
                 }
             }
 
-            return deduplicate(detected)
+            return deduplicate(results)
 
         } finally {
             rgba.release()
             crop.release()
             gray.release()
             binary.release()
-            hierarchy.release()
-            contours.forEach { it.release() }
         }
+    }
+
+    private fun createTemplate(
+        direction: Direction,
+        scale: Double
+    ): Mat {
+        val size = (23 * scale).toInt().coerceAtLeast(15)
+        val template = Mat.zeros(
+            size,
+            size,
+            CvType.CV_8UC1
+        )
+
+        val center = size / 2.0
+        val tip = size * 0.88
+        val base = size * 0.15
+        val half = size * 0.38
+
+        val points = when (direction) {
+            Direction.RIGHT -> arrayOf(
+                Point(tip, center),
+                Point(base, center - half),
+                Point(base, center + half)
+            )
+
+            Direction.LEFT -> arrayOf(
+                Point(size - tip, center),
+                Point(size - base, center - half),
+                Point(size - base, center + half)
+            )
+
+            Direction.DOWN -> arrayOf(
+                Point(center, tip),
+                Point(center - half, base),
+                Point(center + half, base)
+            )
+
+            Direction.UP -> arrayOf(
+                Point(center, size - tip),
+                Point(center - half, size - base),
+                Point(center + half, size - base)
+            )
+        }
+
+        val polygon = MatOfPoint(*points)
+
+        try {
+            Imgproc.fillConvexPoly(
+                template,
+                polygon,
+                Scalar(255.0)
+            )
+        } finally {
+            polygon.release()
+        }
+
+        return template
     }
 
     private fun deduplicate(
@@ -205,7 +192,7 @@ class ArrowVision {
                 hypot(
                     (it.x - arrow.x).toDouble(),
                     (it.y - arrow.y).toDouble()
-                ) < 12.0
+                ) < 22.0
             }
 
             if (!duplicate) {
