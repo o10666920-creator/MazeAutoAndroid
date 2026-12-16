@@ -206,11 +206,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val left = arrows.count { it.direction == Direction.LEFT }
 
 
-            val up = arrows.count { it.direction == Direction.UP }
-            val right = arrows.count { it.direction == Direction.RIGHT }
-            val down = arrows.count { it.direction == Direction.DOWN }
-            val left = arrows.count { it.direction == Direction.LEFT }
-
+            
             val message =
                 "캡처 정상 · ${width}×${height} · 프레임 ${frameCount}개\n" +
                 "미로판 ${bounds.left},${bounds.top} ~ " +
