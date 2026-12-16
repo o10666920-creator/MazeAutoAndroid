@@ -31,6 +31,24 @@ class MainActivity : Activity() {
                 startActivityForResult(mgr.createScreenCaptureIntent(), requestCapture)
             }
         }
+        val autoplay = Button(this).apply {
+            text = "자동 클릭 시작"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, MazeCaptureService::class.java).apply {
+                    action = MazeCaptureService.ACTION_AUTOPLAY_ON
+                })
+                text = "자동 클릭 시작 요청됨"
+            }
+        }
+        val stopAutoplay = Button(this).apply {
+            text = "자동 클릭 중지"
+            setOnClickListener {
+                startService(Intent(this@MainActivity, MazeCaptureService::class.java).apply {
+                    action = MazeCaptureService.ACTION_AUTOPLAY_OFF
+                })
+                autoplay.text = "자동 클릭 시작"
+            }
+        }
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -38,6 +56,8 @@ class MainActivity : Activity() {
             addView(title)
             addView(accessibility)
             addView(capture)
+            addView(autoplay)
+            addView(stopAutoplay)
         }
         setContentView(layout)
     }

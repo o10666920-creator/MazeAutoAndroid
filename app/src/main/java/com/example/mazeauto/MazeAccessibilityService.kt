@@ -31,7 +31,7 @@ class MazeAccessibilityService : AccessibilityService() {
     fun tap(
         x: Float,
         y: Float,
-        onDone: (() -> Unit)? = null
+        onResult: ((Boolean) -> Unit)? = null
     ) {
         val path = Path().apply {
             moveTo(x, y)
@@ -43,17 +43,24 @@ class MazeAccessibilityService : AccessibilityService() {
             )
             .build()
 
-        dispatchGesture(
+        val accepted = dispatchGesture(
             gesture,
             object : GestureResultCallback() {
                 override fun onCompleted(
                     gestureDescription: GestureDescription?
                 ) {
-                    onDone?.invoke()
+                    onResult?.invoke(true)
+                }
+
+                override fun onCancelled(
+                    gestureDescription: GestureDescription?
+                ) {
+                    onResult?.invoke(false)
                 }
             },
             null
         )
+        if (!accepted) onResult?.invoke(false)
     }
 
     companion object {

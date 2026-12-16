@@ -34,6 +34,11 @@ class MazeCaptureService : Service() {
 
     private val arrowVision = ArrowVision()
     private var openCvReady = false
+    private var autoPlayEnabled = false
+    private var stableFrames = 0
+    private var previousStableArrows: List<DetectedArrow> = emptyList()
+    private var pendingTap: DetectedArrow? = null
+    private var pendingWaitFrames = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -48,6 +53,22 @@ class MazeCaptureService : Service() {
         flags: Int,
         startId: Int
     ): Int {
+        if (intent?.action == ACTION_AUTOPLAY_ON) {
+            autoPlayEnabled = true
+            stableFrames = 0
+            pendingTap = null
+            pendingWaitFrames = 0
+            updateNotification("자동 클릭 대기 · 화면 검출 안정화 중")
+            return START_STICKY
+        }
+        if (intent?.action == ACTION_AUTOPLAY_OFF) {
+            autoPlayEnabled = false
+            pendingTap = null
+            stableFrames = 0
+            updateNotification("자동 클릭 중지됨")
+            return START_STICKY
+        }
+
         createNotificationChannel()
 
         startForeground(
@@ -215,6 +236,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 bounds.height
             )
             val solution = MazeSolver.solve(nodes, dependencies)
+
+            processAutoPlay(arrows, dependencies)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -238,6 +261,99 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         } finally {
             bitmap.recycle()
+        }
+    }
+
+    private fun processAutoPlay(
+        arrows: List<DetectedArrow>,
+        dependencies: List<ArrowDependency>
+    ) {
+        if (!autoPlayEnabled) return
+
+        val accessibility = MazeAccessibilityService.instance
+        if (accessibility == null) {
+            autoPlayEnabled = false
+            updateNotification("자동 클릭 중단 · 접근성 서비스가 연결되지 않음")
+            return
+        }
+
+        val previous = previousStableArrows
+        val sameFrame = previous.isNotEmpty() &&
+            previous.size == arrows.size &&
+            previous.all { old ->
+                arrows.any { current ->
+                    current.direction == old.direction &&
+                        kotlin.math.hypot(
+                            (current.x - old.x).toDouble(),
+                            (current.y - old.y).toDouble()
+                        ) <= 16.0
+                }
+            }
+        stableFrames = if (sameFrame) stableFrames + 1 else 1
+        previousStableArrows = arrows
+
+        val pending = pendingTap
+        if (pending != null) {
+            val stillVisible = arrows.any {
+                it.direction == pending.direction &&
+                    kotlin.math.hypot(
+                        (it.x - pending.x).toDouble(),
+                        (it.y - pending.y).toDouble()
+                    ) <= 24.0
+            }
+            if (!stillVisible) {
+                pendingTap = null
+                pendingWaitFrames = 0
+                stableFrames = 0
+                previousStableArrows = emptyList()
+                updateNotification("화살표 제거 확인 · 다음 화면 분석 중")
+                return
+            }
+            pendingWaitFrames++
+            if (pendingWaitFrames >= 3) {
+                autoPlayEnabled = false
+                pendingTap = null
+                updateNotification("자동 클릭 안전 중단 · 누른 화살표가 사라지지 않음")
+            }
+            return
+        }
+
+        if (stableFrames < 3) {
+            updateNotification("자동 클릭 대기 · 검출 안정화 $stableFrames/3")
+            return
+        }
+
+        if (arrows.isEmpty()) {
+            autoPlayEnabled = false
+            updateNotification("자동 클릭 종료 · 검출된 화살표 없음")
+            return
+        }
+
+        val blockedIds = dependencies.map { it.blockedArrowId to it.blockerArrowId }
+            .groupBy({ it.first }, { it.second })
+        val nodesById = arrows.indices.associateWith { arrows[it] }
+        val candidate = arrows.indices
+            .filter { id -> blockedIds[id].isNullOrEmpty() }
+            .mapNotNull { nodesById[it] }
+            .filter { it.confidence >= 0.82 }
+            .maxByOrNull { it.confidence }
+
+        if (candidate == null) {
+            autoPlayEnabled = false
+            updateNotification("자동 클릭 안전 중단 · 확실한 경로가 열린 화살표가 없음")
+            return
+        }
+
+        pendingTap = candidate
+        pendingWaitFrames = 0
+        accessibility.tap(candidate.x, candidate.y) { success ->
+            if (!success) {
+                autoPlayEnabled = false
+                pendingTap = null
+                updateNotification("자동 클릭 안전 중단 · 터치 동작 실패")
+            } else {
+                updateNotification("화살표 터치 완료 · 제거 여부 확인 중")
+            }
         }
     }
 
@@ -357,4 +473,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_AUTOPLAY_ON = "com.example.mazeauto.AUTOPLAY_ON"
+        const val ACTION_AUTOPLAY_OFF = "com.example.mazeauto.AUTOPLAY_OFF"
+    }
 }
