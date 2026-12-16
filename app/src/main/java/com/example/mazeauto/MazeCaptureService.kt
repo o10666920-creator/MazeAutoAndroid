@@ -36,7 +36,6 @@ class MazeCaptureService : Service() {
         flags: Int,
         startId: Int
     ): Int {
-
         createNotificationChannel()
 
         startForeground(
@@ -78,7 +77,6 @@ class MazeCaptureService : Service() {
             )
 
             startCapture()
-
             updateNotification("화면 캡처가 시작되었습니다.")
 
         } catch (e: SecurityException) {
@@ -126,8 +124,17 @@ class MazeCaptureService : Service() {
                             "${MazeFramePipeline.lastFrameWidth}×" +
                             "${MazeFramePipeline.lastFrameHeight}"
 
+                        val bounds = MazeFramePipeline.lastBoardBounds
+
+                        val boardText = if (bounds != null) {
+                            "미로판 ${bounds.left},${bounds.top} ~ " +
+                            "${bounds.right},${bounds.bottom}"
+                        } else {
+                            "미로판 영역 찾는 중"
+                        }
+
                         updateNotification(
-                            "캡처 정상 · $size · 프레임 ${count}개"
+                            "캡처 정상 · $size · 프레임 ${count}개 · $boardText"
                         )
                     }
                 } finally {
@@ -171,6 +178,9 @@ class MazeCaptureService : Service() {
         return Notification.Builder(this, "maze_capture")
             .setContentTitle("미로 화면 분석")
             .setContentText(message)
+            .setStyle(
+                Notification.BigTextStyle().bigText(message)
+            )
             .setSmallIcon(android.R.drawable.ic_menu_search)
             .build()
     }
