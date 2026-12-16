@@ -11,44 +11,85 @@ import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 
-/**
- * Captures screen frames and reports diagnostic information.
- * Automatic tapping remains disabled until maze detection is validated.
- */
 class MazeCaptureService : Service() {
+
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
+
+    private val projectionCallback =
+        object : MediaProjection.Callback() {
+            override fun onStop() {
+                releaseCapture(false)
+                stopSelf()
+            }
+        }
 
     override fun onStartCommand(
         intent: Intent?,
         flags: Int,
         startId: Int
     ): Int {
+
         createNotificationChannel()
+
         startForeground(
             7,
-            buildNotification("화면 캡처 권한이 활성화되었습니다.")
+            buildNotification("화면 캡처를 준비하고 있습니다.")
         )
 
-        val code = intent?.getIntExtra(
-            "resultCode",
-            Activity.RESULT_CANCELED
-        ) ?: Activity.RESULT_CANCELED
+        try {
+            val code = intent?.getIntExtra(
+                "resultCode",
+                Activity.RESULT_CANCELED
+            ) ?: Activity.RESULT_CANCELED
 
-        val data = intent?.getParcelableExtra<Intent>("captureData")
+            val data = if (Build.VERSION.SDK_INT >= 33) {
+                intent?.getParcelableExtra(
+                    "captureData",
+                    Intent::class.java
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                intent?.getParcelableExtra<Intent>("captureData")
+            }
 
-        if (code == Activity.RESULT_OK && data != null) {
-            val mgr = getSystemService(
+            if (code != Activity.RESULT_OK || data == null) {
+                updateNotification("화면 캡처 권한이 없습니다.")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+
+            val manager = getSystemService(
                 MEDIA_PROJECTION_SERVICE
             ) as MediaProjectionManager
 
-            projection = mgr.getMediaProjection(code, data)
+            projection = manager.getMediaProjection(code, data)
+
+            projection?.registerCallback(
+                projectionCallback,
+                Handler(Looper.getMainLooper())
+            )
+
             startCapture()
+
+            updateNotification("화면 캡처가 시작되었습니다.")
+
+        } catch (e: SecurityException) {
+            updateNotification("화면 캡처 보안 오류: ${e.message}")
+            releaseCapture(true)
+            stopSelf()
+
+        } catch (e: Exception) {
+            updateNotification("화면 캡처 오류: ${e.message}")
+            releaseCapture(true)
+            stopSelf()
         }
 
         return START_NOT_STICKY
@@ -70,30 +111,31 @@ class MazeCaptureService : Service() {
             2
         )
 
-        reader?.setOnImageAvailableListener({ imageReader ->
-            val image = imageReader.acquireLatestImage()
-                ?: return@setOnImageAvailableListener
+        reader?.setOnImageAvailableListener(
+            { imageReader ->
+                val image = imageReader.acquireLatestImage()
+                    ?: return@setOnImageAvailableListener
 
-            try {
-                MazeFramePipeline.onFrame(image)
+                try {
+                    MazeFramePipeline.onFrame(image)
 
-                val count = MazeFramePipeline.framesReceived()
+                    val count = MazeFramePipeline.framesReceived()
 
-                if (count == 1L || count % 30L == 0L) {
-                    val size =
-                        "${MazeFramePipeline.lastFrameWidth}×" +
-                        "${MazeFramePipeline.lastFrameHeight}"
+                    if (count == 1L || count % 30L == 0L) {
+                        val size =
+                            "${MazeFramePipeline.lastFrameWidth}×" +
+                            "${MazeFramePipeline.lastFrameHeight}"
 
-                    updateNotification(
-                        
-"캡처 정상 · $size · 프레임 ${count}개"
-
-                    )
+                        updateNotification(
+                            "캡처 정상 · $size · 프레임 ${count}개"
+                        )
+                    }
+                } finally {
+                    image.close()
                 }
-            } finally {
-                image.close()
-            }
-        }, null)
+            },
+            Handler(Looper.getMainLooper())
+        )
 
         virtualDisplay = projection?.createVirtualDisplay(
             "MazeAutoCapture",
@@ -104,7 +146,25 @@ class MazeCaptureService : Service() {
             reader?.surface,
             null,
             null
+        ) ?: throw IllegalStateException(
+            "가상 화면 생성에 실패했습니다."
         )
+    }
+
+    private fun releaseCapture(stopProjection: Boolean) {
+        virtualDisplay?.release()
+        virtualDisplay = null
+
+        reader?.setOnImageAvailableListener(null, null)
+        reader?.close()
+        reader = null
+
+        val currentProjection = projection
+        projection = null
+
+        if (stopProjection) {
+            currentProjection?.stop()
+        }
     }
 
     private fun buildNotification(message: String): Notification {
@@ -136,9 +196,7 @@ class MazeCaptureService : Service() {
     }
 
     override fun onDestroy() {
-        virtualDisplay?.release()
-        reader?.close()
-        projection?.stop()
+        releaseCapture(true)
         super.onDestroy()
     }
 
