@@ -11,58 +11,90 @@ import kotlin.math.min
  */
 object TrackAnalyzer {
 
-    fun isPathClear(
-        arrow: DetectedArrow,
+    /**
+     * Label connected dark strokes once. Only components that contain a
+     * detected arrowhead can block another arrow; maze borders and UI lines
+     * are ignored. This avoids treating every dark pixel as an obstacle.
+     */
+    fun findOpenArrows(
+        arrows: List<DetectedArrow>,
         bitmap: Bitmap,
         bounds: MazeBoardBounds
-    ): Boolean {
-        if (bitmap.isRecycled || bounds.width <= 0 || bounds.height <= 0) return false
+    ): List<DetectedArrow> {
+        if (bitmap.isRecycled || arrows.isEmpty() || bounds.width <= 0 || bounds.height <= 0) return emptyList()
+        val rgba = org.opencv.core.Mat()
+        val gray = org.opencv.core.Mat()
+        val binary = org.opencv.core.Mat()
+        val labels = org.opencv.core.Mat()
+        try {
+            org.opencv.android.Utils.bitmapToMat(bitmap, rgba)
+            val roi = rgba.submat(org.opencv.core.Rect(bounds.left, bounds.top, bounds.width, bounds.height))
+            try {
+                org.opencv.imgproc.Imgproc.cvtColor(roi, gray, org.opencv.imgproc.Imgproc.COLOR_RGBA2GRAY)
+            } finally { roi.release() }
+            org.opencv.imgproc.Imgproc.threshold(gray, binary, 125.0, 255.0, org.opencv.imgproc.Imgproc.THRESH_BINARY_INV)
+            org.opencv.imgproc.Imgproc.connectedComponents(binary, labels, 8, org.opencv.core.CvType.CV_32S)
 
-        val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
-        // The 36px template tip is 13.68px from its center. Start just beyond it.
-        val startOffset = 16.5f * scale
-        val step = max(1, (2f * scale).toInt())
-        val halfCorridor = max(2, (3f * scale).toInt())
-        val (dx, dy) = when (arrow.direction) {
-            Direction.UP -> 0f to -1f
-            Direction.RIGHT -> 1f to 0f
-            Direction.DOWN -> 0f to 1f
-            Direction.LEFT -> -1f to 0f
-        }
-        val maxDistance = when (arrow.direction) {
-            Direction.UP -> arrow.y - bounds.top
-            Direction.DOWN -> bounds.bottom - arrow.y
-            Direction.LEFT -> arrow.x - bounds.left
-            Direction.RIGHT -> bounds.right - arrow.x
-        }
-        if (maxDistance <= startOffset) return true
-
-        var distance = startOffset
-        var consecutiveHitSamples = 0
-        while (distance < maxDistance) {
-            val cx = (arrow.x + dx * distance).toInt()
-            val cy = (arrow.y + dy * distance).toInt()
-            var darkPixels = 0
-            var validSamples = 0
-            for (side in -halfCorridor..halfCorridor) {
-                val x = if (dx == 0f) cx + side else cx
-                val y = if (dy == 0f) cy + side else cy
-                if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom ||
-                    x < 0 || x >= bitmap.width || y < 0 || y >= bitmap.height) continue
-                validSamples++
-                val color = bitmap.getPixel(x, y)
-                val red = (color shr 16) and 0xFF
-                val green = (color shr 8) and 0xFF
-                val blue = color and 0xFF
-                if (red < 90 && green < 90 && blue < 120) darkPixels++
+            val componentByArrow = arrows.associateWith { arrow ->
+                var bestLabel = 0
+                var bestDistance = Int.MAX_VALUE
+                val cx = arrow.x.toInt() - bounds.left
+                val cy = arrow.y.toInt() - bounds.top
+                for (radius in 0..12) {
+                    for (dy in -radius..radius) for (dx in -radius..radius) {
+                        if (kotlin.math.abs(dx) != radius && kotlin.math.abs(dy) != radius) continue
+                        val x = cx + dx
+                        val y = cy + dy
+                        if (x !in 0 until labels.cols() || y !in 0 until labels.rows()) continue
+                        val label = labels.get(y, x)?.get(0)?.toInt() ?: 0
+                        if (label > 0) {
+                            val distance = dx * dx + dy * dy
+                            if (distance < bestDistance) { bestDistance = distance; bestLabel = label }
+                        }
+                    }
+                    if (bestLabel > 0) break
+                }
+                bestLabel
             }
-            val hit = validSamples > 0 && darkPixels >= 2
-            consecutiveHitSamples = if (hit) consecutiveHitSamples + 1 else 0
-            // Require a stroke to persist across adjacent samples; isolated pixels are noise.
-            if (consecutiveHitSamples >= 2) return false
-            distance += step
+            val arrowComponents = componentByArrow.values.filter { it > 0 }.toSet()
+            if (arrowComponents.isEmpty()) return emptyList()
+            val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
+            return arrows.filter { arrow ->
+                val own = componentByArrow[arrow] ?: 0
+                if (own <= 0) return@filter false
+                val (dx, dy) = when (arrow.direction) {
+                    Direction.UP -> 0f to -1f
+                    Direction.RIGHT -> 1f to 0f
+                    Direction.DOWN -> 0f to 1f
+                    Direction.LEFT -> -1f to 0f
+                }
+                val maxDistance = when (arrow.direction) {
+                    Direction.UP -> arrow.y - bounds.top
+                    Direction.DOWN -> bounds.bottom - arrow.y
+                    Direction.LEFT -> arrow.x - bounds.left
+                    Direction.RIGHT -> bounds.right - arrow.x
+                }
+                var distance = 18f * scale
+                var blocked = false
+                while (distance < maxDistance && !blocked) {
+                    val x = (arrow.x + dx * distance).toInt() - bounds.left
+                    val y = (arrow.y + dy * distance).toInt() - bounds.top
+                    if (x in 0 until labels.cols() && y in 0 until labels.rows()) {
+                        for (side in -3..3) {
+                            val sx = if (dx == 0f) x + side else x
+                            val sy = if (dy == 0f) y + side else y
+                            if (sx !in 0 until labels.cols() || sy !in 0 until labels.rows()) continue
+                            val label = labels.get(sy, sx)?.get(0)?.toInt() ?: 0
+                            if (label > 0 && label != own && label in arrowComponents) { blocked = true; break }
+                        }
+                    }
+                    distance += max(1, (2f * scale).toInt())
+                }
+                !blocked
+            }
+        } finally {
+            rgba.release(); gray.release(); binary.release(); labels.release()
         }
-        return true
     }
 
     // Retained for the on-screen diagnostic solver. Autoplay uses the

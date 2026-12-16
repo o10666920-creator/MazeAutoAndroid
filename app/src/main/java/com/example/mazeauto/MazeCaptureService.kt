@@ -370,11 +370,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val blockedIds = dependencies.map { it.blockedArrowId to it.blockerArrowId }
             .groupBy({ it.first }, { it.second })
         val nodesById = arrows.indices.associateWith { arrows[it] }
-        val candidate = arrows.indices
-            .mapNotNull { nodesById[it] }
-            .filter { it.confidence >= 0.76 }
-            .filter { arrow -> TrackAnalyzer.isPathClear(arrow, bitmap, bounds) }
-            .maxByOrNull { it.confidence }
+        val candidate = TrackAnalyzer.findOpenArrows(
+            arrows.filter { it.confidence >= 0.76 },
+            bitmap,
+            bounds
+        ).maxByOrNull { it.confidence }
 
         if (candidate == null) {
             autoPlayEnabled = false
