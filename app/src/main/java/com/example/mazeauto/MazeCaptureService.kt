@@ -168,7 +168,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                     // 자동 클릭 중에는 프레임을 자주 확인해 안정화/제거 검증이
                     // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
-                    if (autoPlayEnabled && count % 5L == 0L ||
+                    if (autoPlayEnabled && count % 2L == 0L ||
                         count == 1L || count % 30L == 0L) {
                         analyzeAndNotify(count)
                     }
@@ -352,8 +352,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        if (stableFrames < 3) {
-            autoPlayStatus = "자동 클릭 대기 · 검출 안정화 $stableFrames/3"
+        if (stableFrames < 2) {
+            autoPlayStatus = "자동 클릭 대기 · 검출 안정화 $stableFrames/2"
             updateNotification(autoPlayStatus)
             return
         }

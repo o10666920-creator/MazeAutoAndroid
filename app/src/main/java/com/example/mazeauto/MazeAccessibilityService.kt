@@ -39,7 +39,7 @@ class MazeAccessibilityService : AccessibilityService() {
 
         val gesture = GestureDescription.Builder()
             .addStroke(
-                GestureDescription.StrokeDescription(path, 0, 70)
+                GestureDescription.StrokeDescription(path, 0, 40)
             )
             .build()
 
