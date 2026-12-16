@@ -16,12 +16,15 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import org.opencv.core.Rect
 
 class MazeCaptureService : Service() {
 
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
+
+    private val arrowVision = ArrowVision()
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -120,23 +123,10 @@ class MazeCaptureService : Service() {
                     val count = MazeFramePipeline.framesReceived()
 
                     if (count == 1L || count % 30L == 0L) {
-                        val size =
-                            "${MazeFramePipeline.lastFrameWidth}×" +
-                            "${MazeFramePipeline.lastFrameHeight}"
-
-                        val bounds = MazeFramePipeline.lastBoardBounds
-
-                        val boardText = if (bounds != null) {
-                            "미로판 ${bounds.left},${bounds.top} ~ " +
-                            "${bounds.right},${bounds.bottom}"
-                        } else {
-                            "미로판 영역 찾는 중"
-                        }
-
-                        updateNotification(
-                            "캡처 정상 · $size · 프레임 ${count}개 · $boardText"
-                        )
+                        analyzeAndNotify(count)
                     }
+                } catch (e: Exception) {
+                    updateNotification("분석 오류: ${e.message}")
                 } finally {
                     image.close()
                 }
@@ -156,6 +146,54 @@ class MazeCaptureService : Service() {
         ) ?: throw IllegalStateException(
             "가상 화면 생성에 실패했습니다."
         )
+    }
+
+    private fun analyzeAndNotify(frameCount: Long) {
+        val width = MazeFramePipeline.lastFrameWidth
+        val height = MazeFramePipeline.lastFrameHeight
+        val bounds = MazeFramePipeline.lastBoardBounds
+
+        if (bounds == null) {
+            updateNotification(
+                "캡처 정상 · ${width}×${height} · " +
+                    "프레임 ${frameCount}개 · 미로판 찾는 중"
+            )
+            return
+        }
+
+        val bitmap = MazeFramePipeline.latestBitmap()
+        if (bitmap == null) {
+            updateNotification("화면 이미지 준비 중")
+            return
+        }
+
+        try {
+            val boardRect = Rect(
+                bounds.left,
+                bounds.top,
+                bounds.width,
+                bounds.height
+            )
+
+            val arrows = arrowVision.detect(bitmap, boardRect)
+
+            val up = arrows.count { it.direction == Direction.UP }
+            val right = arrows.count { it.direction == Direction.RIGHT }
+            val down = arrows.count { it.direction == Direction.DOWN }
+            val left = arrows.count { it.direction == Direction.LEFT }
+
+            val message =
+                "캡처 정상 · ${width}×${height} · 프레임 ${frameCount}개\n" +
+                "미로판 ${bounds.left},${bounds.top} ~ " +
+                "${bounds.right},${bounds.bottom}\n" +
+                "화살표 ${arrows.size}개 검출\n" +
+                "↑ $up · → $right · ↓ $down · ← $left"
+
+            updateNotification(message)
+
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun releaseCapture(stopProjection: Boolean) {
