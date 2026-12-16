@@ -249,7 +249,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
             val solution = MazeSolver.solve(nodes, dependencies)
 
-            processAutoPlay(arrows, dependencies)
+            processAutoPlay(arrows, dependencies, bitmap, bounds)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -278,7 +278,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
     private fun processAutoPlay(
         arrows: List<DetectedArrow>,
-        dependencies: List<ArrowDependency>
+        dependencies: List<ArrowDependency>,
+        bitmap: Bitmap,
+        bounds: MazeBoardBounds
     ) {
         if (!autoPlayEnabled) return
 
@@ -369,9 +371,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
             .groupBy({ it.first }, { it.second })
         val nodesById = arrows.indices.associateWith { arrows[it] }
         val candidate = arrows.indices
-            .filter { id -> blockedIds[id].isNullOrEmpty() }
             .mapNotNull { nodesById[it] }
             .filter { it.confidence >= 0.76 }
+            .filter { arrow -> TrackAnalyzer.isPathClear(arrow, bitmap, bounds) }
             .maxByOrNull { it.confidence }
 
         if (candidate == null) {
