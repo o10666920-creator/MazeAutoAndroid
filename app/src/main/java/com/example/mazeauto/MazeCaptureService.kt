@@ -346,8 +346,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun findHashButtonCenter(bitmap: Bitmap): Pair<Float, Float>? {
-        val left = (bitmap.width * 0.72f).toInt()
-        val top = (bitmap.height * 0.76f).toInt()
+        val left = (bitmap.width * 0.86f).toInt()
+        val top = (bitmap.height * 0.84f).toInt()
         var minX = bitmap.width
         var minY = bitmap.height
         var maxX = -1
