@@ -205,14 +205,34 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val down = arrows.count { it.direction == Direction.DOWN }
             val left = arrows.count { it.direction == Direction.LEFT }
 
+            // 분석 전용: 아직 자동 터치/제거는 실행하지 않습니다.
+            val nodes = arrows.mapIndexed { index, arrow ->
+                ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+            }
+            val dependencies = TrackAnalyzer.findDependencies(
+                nodes,
+                bounds.width,
+                bounds.height
+            )
+            val solution = MazeSolver.solve(nodes, dependencies)
+            val orderText = if (solution.orderedArrowIds.isEmpty()) {
+                "없음"
+            } else {
+                solution.orderedArrowIds.joinToString(",") { (it + 1).toString() }
+            }
+            val stuckText = if (solution.stuckArrowIds.isEmpty()) {
+                "없음"
+            } else {
+                solution.stuckArrowIds.joinToString(",") { (it + 1).toString() }
+            }
 
-            
             val message =
                 "캡처 정상 · ${width}×${height} · 프레임 ${frameCount}개\n" +
-                "미로판 ${bounds.left},${bounds.top} ~ " +
-                "${bounds.right},${bounds.bottom}\n" +
-                "화살표 ${arrows.size}개 검출\n" +
-                "↑ $up · → $right · ↓ $down · ← $left"
+                "화살표 ${arrows.size}개 · ↑ $up · → $right · ↓ $down · ← $left\n" +
+                "직선 경로 방해 관계: ${dependencies.size}개\n" +
+                "계산 순서(검증 필요): $orderText\n" +
+                "계산 막힘: $stuckText\n" +
+                "※ 자동 클릭은 실행하지 않음"
 
             updateNotification(message)
 
