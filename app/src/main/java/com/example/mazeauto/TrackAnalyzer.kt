@@ -16,55 +16,50 @@ object TrackAnalyzer {
         bitmap: Bitmap,
         bounds: MazeBoardBounds
     ): Boolean {
-        if (bitmap.isRecycled || bounds.width <= 0 || bounds.height <= 0) {
-            return false
-        }
+        if (bitmap.isRecycled || bounds.width <= 0 || bounds.height <= 0) return false
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
-        // DetectedArrow is the center of the matched arrow template. Start
-        // just beyond the template's forward arrowhead tip.
-        val startOffset = 40f * scale
-        val step = max(2, (2f * scale).toInt())
-        val halfCorridor = max(2, (4f * scale).toInt())
-
+        // The 36px template tip is 13.68px from its center. Start just beyond it.
+        val startOffset = 16.5f * scale
+        val step = max(1, (2f * scale).toInt())
+        val halfCorridor = max(2, (3f * scale).toInt())
         val (dx, dy) = when (arrow.direction) {
             Direction.UP -> 0f to -1f
             Direction.RIGHT -> 1f to 0f
             Direction.DOWN -> 0f to 1f
             Direction.LEFT -> -1f to 0f
         }
-
-        var distance = startOffset
         val maxDistance = when (arrow.direction) {
             Direction.UP -> arrow.y - bounds.top
             Direction.DOWN -> bounds.bottom - arrow.y
             Direction.LEFT -> arrow.x - bounds.left
             Direction.RIGHT -> bounds.right - arrow.x
         }
+        if (maxDistance <= startOffset) return true
 
+        var distance = startOffset
+        var consecutiveHitSamples = 0
         while (distance < maxDistance) {
             val cx = (arrow.x + dx * distance).toInt()
             val cy = (arrow.y + dy * distance).toInt()
-
-            for (side in -halfCorridor..halfCorridor step max(1, halfCorridor / 2)) {
+            var darkPixels = 0
+            var validSamples = 0
+            for (side in -halfCorridor..halfCorridor) {
                 val x = if (dx == 0f) cx + side else cx
                 val y = if (dy == 0f) cy + side else cy
-
-                if (x < bounds.left || x >= bounds.right ||
-                    y < bounds.top || y >= bounds.bottom ||
-                    x < 0 || x >= bitmap.width ||
-                    y < 0 || y >= bitmap.height) continue
-
+                if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom ||
+                    x < 0 || x >= bitmap.width || y < 0 || y >= bitmap.height) continue
+                validSamples++
                 val color = bitmap.getPixel(x, y)
                 val red = (color shr 16) and 0xFF
                 val green = (color shr 8) and 0xFF
                 val blue = color and 0xFF
-
-                // The maze strokes are near-black on a white background.
-                if (red < 90 && green < 90 && blue < 120) {
-                    return false
-                }
+                if (red < 90 && green < 90 && blue < 120) darkPixels++
             }
+            val hit = validSamples > 0 && darkPixels >= 2
+            consecutiveHitSamples = if (hit) consecutiveHitSamples + 1 else 0
+            // Require a stroke to persist across adjacent samples; isolated pixels are noise.
+            if (consecutiveHitSamples >= 2) return false
             distance += step
         }
         return true
