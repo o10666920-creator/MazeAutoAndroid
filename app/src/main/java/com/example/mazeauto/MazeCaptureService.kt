@@ -40,6 +40,9 @@ class MazeCaptureService : Service() {
     private var pendingTap: DetectedArrow? = null
     private var pendingWaitFrames = 0
     private var autoPlayStatus = "자동 클릭 꺼짐"
+    private var gridActivationInProgress = false
+    private var gridTapSent = false
+    private var gridWaitFrames = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -61,8 +64,11 @@ class MazeCaptureService : Service() {
                 updateNotification(autoPlayStatus)
                 return START_NOT_STICKY
             }
-            autoPlayEnabled = true
-            autoPlayStatus = "자동 클릭 대기 · 화면 검출 안정화 중"
+            autoPlayEnabled = false
+            gridActivationInProgress = true
+            gridTapSent = false
+            gridWaitFrames = 0
+            autoPlayStatus = "격자 버튼 탐색 중 · 화면 준비"
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -72,6 +78,8 @@ class MazeCaptureService : Service() {
         }
         if (intent?.action == ACTION_AUTOPLAY_OFF) {
             autoPlayEnabled = false
+            gridActivationInProgress = false
+            gridTapSent = false
             pendingTap = null
             stableFrames = 0
             updateNotification("자동 클릭 중지됨")
@@ -168,7 +176,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                     // 자동 클릭 중에는 프레임을 자주 확인해 안정화/제거 검증이
                     // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
-                    if (autoPlayEnabled ||
+                    if (autoPlayEnabled || gridActivationInProgress ||
                         count == 1L || count % 30L == 0L) {
                         analyzeAndNotify(count)
                     }
@@ -204,22 +212,26 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val height = MazeFramePipeline.lastFrameHeight
         val bounds = MazeFramePipeline.lastBoardBounds
 
-        if (bounds == null) {
-            updateNotification(
-                "캡처 정상 · ${width}×${height} · " +
-                    "프레임 ${frameCount}개 · 미로판 찾는 중"
-            )
-            return
-        }
-
         val bitmap = MazeFramePipeline.latestBitmap()
         if (bitmap == null) {
             updateNotification("화면 이미지 준비 중")
             return
         }
 
-        
         try {
+            if (gridActivationInProgress) {
+                handleGridActivation(bitmap, frameCount)
+                return
+            }
+
+            if (bounds == null) {
+                updateNotification(
+                    "캡처 정상 · ${width}×${height} · " +
+                        "프레임 ${frameCount}개 · 미로판 찾는 중"
+                )
+                return
+            }
+
             val boardRect = Rect(
                 bounds.left,
                 bounds.top,
@@ -274,6 +286,115 @@ updateNotification("화면 캡처가 시작되었습니다.")
         } finally {
             bitmap.recycle()
         }
+    }
+
+
+    private fun handleGridActivation(bitmap: Bitmap, frameCount: Long) {
+        if (!gridTapSent) {
+            val center = findHashButtonCenter(bitmap)
+            if (center == null) {
+                autoPlayStatus = "격자 버튼 탐색 중 · 화면 오른쪽 아래 확인"
+                if (frameCount % 15L == 0L) updateNotification(autoPlayStatus)
+                return
+            }
+            val accessibility = MazeAccessibilityService.instance
+            if (accessibility == null) {
+                gridActivationInProgress = false
+                autoPlayEnabled = false
+                autoPlayStatus = "격자 버튼 자동 터치 실패 · 접근성 서비스 연결 필요"
+                updateNotification(autoPlayStatus)
+                return
+            }
+            gridTapSent = true
+            autoPlayStatus = "격자 버튼 터치 · 격자 표시 확인 중"
+            updateNotification(autoPlayStatus)
+            accessibility.tap(center.first, center.second) { success ->
+                if (!success) {
+                    gridActivationInProgress = false
+                    autoPlayEnabled = false
+                    gridTapSent = false
+                    autoPlayStatus = "격자 버튼 터치 실패 · 다시 시작하세요"
+                    updateNotification(autoPlayStatus)
+                } else {
+                    gridWaitFrames = 0
+                    autoPlayStatus = "격자 표시 확인 중"
+                    updateNotification(autoPlayStatus)
+                }
+            }
+            return
+        }
+
+        gridWaitFrames++
+        if (hasVisibleGrid(bitmap)) {
+            gridActivationInProgress = false
+            gridTapSent = false
+            autoPlayEnabled = true
+            stableFrames = 0
+            previousStableArrows = emptyList()
+            pendingTap = null
+            pendingWaitFrames = 0
+            autoPlayStatus = "격자 확인 완료 · 새 화면 캡처 분석 시작"
+            updateNotification(autoPlayStatus)
+            return
+        }
+        if (gridWaitFrames >= 24) {
+            gridActivationInProgress = false
+            autoPlayEnabled = false
+            autoPlayStatus = "격자 확인 실패 · # 버튼 상태를 확인하세요"
+            updateNotification(autoPlayStatus)
+        }
+    }
+
+    private fun findHashButtonCenter(bitmap: Bitmap): Pair<Float, Float>? {
+        val left = (bitmap.width * 0.72f).toInt()
+        val top = (bitmap.height * 0.76f).toInt()
+        var minX = bitmap.width
+        var minY = bitmap.height
+        var maxX = -1
+        var maxY = -1
+        var count = 0
+        for (y in top until bitmap.height step 2) {
+            for (x in left until bitmap.width step 2) {
+                val color = bitmap.getPixel(x, y)
+                val r = android.graphics.Color.red(color)
+                val g = android.graphics.Color.green(color)
+                val b = android.graphics.Color.blue(color)
+                if (r in 150..245 && g in 150..245 && b in 185..255 &&
+                    b > r + 8 && b > g + 2) {
+                    minX = minOf(minX, x); maxX = maxOf(maxX, x)
+                    minY = minOf(minY, y); maxY = maxOf(maxY, y)
+                    count++
+                }
+            }
+        }
+        if (count < 180) return null
+        val w = maxX - minX + 1
+        val h = maxY - minY + 1
+        if (w < bitmap.width * 0.035f || h < bitmap.height * 0.025f) return null
+        if (w > bitmap.width * 0.18f || h > bitmap.height * 0.14f) return null
+        if (w.toFloat() / h.toFloat() !in 0.65f..1.45f) return null
+        return Pair((minX + maxX) / 2f, (minY + maxY) / 2f)
+    }
+
+    private fun hasVisibleGrid(bitmap: Bitmap): Boolean {
+        val rowHits = IntArray(bitmap.height)
+        val colHits = IntArray(bitmap.width)
+        for (y in 0 until bitmap.height step 2) {
+            for (x in 0 until bitmap.width step 2) {
+                val color = bitmap.getPixel(x, y)
+                val r = android.graphics.Color.red(color)
+                val g = android.graphics.Color.green(color)
+                val b = android.graphics.Color.blue(color)
+                if (r in 195..248 && g in 195..248 && b in 210..255 &&
+                    b >= r + 3 && kotlin.math.abs(r - g) < 18) {
+                    rowHits[y]++
+                    colHits[x]++
+                }
+            }
+        }
+        val activeRows = rowHits.count { it >= bitmap.width * 0.035f }
+        val activeCols = colHits.count { it >= bitmap.height * 0.035f }
+        return activeRows >= 4 && activeCols >= 4
     }
 
     private fun processAutoPlay(
