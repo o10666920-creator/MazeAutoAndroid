@@ -39,6 +39,7 @@ class MazeCaptureService : Service() {
     private var previousStableArrows: List<DetectedArrow> = emptyList()
     private var pendingTap: DetectedArrow? = null
     private var pendingWaitFrames = 0
+    private var autoPlayStatus = "자동 클릭 꺼짐"
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -54,11 +55,19 @@ class MazeCaptureService : Service() {
         startId: Int
     ): Int {
         if (intent?.action == ACTION_AUTOPLAY_ON) {
+            if (projection == null || reader == null) {
+                autoPlayEnabled = false
+                autoPlayStatus = "자동 클릭 시작 실패 · 먼저 화면 캡처를 시작하세요"
+                updateNotification(autoPlayStatus)
+                return START_NOT_STICKY
+            }
             autoPlayEnabled = true
+            autoPlayStatus = "자동 클릭 대기 · 화면 검출 안정화 중"
             stableFrames = 0
+            previousStableArrows = emptyList()
             pendingTap = null
             pendingWaitFrames = 0
-            updateNotification("자동 클릭 대기 · 화면 검출 안정화 중")
+            updateNotification(autoPlayStatus)
             return START_STICKY
         }
         if (intent?.action == ACTION_AUTOPLAY_OFF) {
@@ -255,7 +264,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 "직선 경로 방해 관계: ${dependencies.size}개\n" +
                 "계산 순서(검증 필요): $orderText\n" +
                 "계산 막힘: $stuckText\n" +
-                "※ 자동 클릭은 실행하지 않음"
+                autoPlayStatus
 
             updateNotification(message)
 
@@ -335,7 +344,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val candidate = arrows.indices
             .filter { id -> blockedIds[id].isNullOrEmpty() }
             .mapNotNull { nodesById[it] }
-            .filter { it.confidence >= 0.82 }
+            .filter { it.confidence >= 0.76 }
             .maxByOrNull { it.confidence }
 
         if (candidate == null) {
