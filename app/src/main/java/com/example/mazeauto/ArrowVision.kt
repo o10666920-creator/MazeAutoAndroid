@@ -70,12 +70,11 @@ class ArrowVision {
                             Imgproc.TM_CCOEFF_NORMED
                         )
 
-                        repeat(20) {
+                        for (attempt in 0 until 12) {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
-                            if (score < 0.58) return@repeat
-
+                            if (score < 0.72) break
                             val x = match.maxLoc.x + template.cols() / 2.0
                             val y = match.maxLoc.y + template.rows() / 2.0
 
@@ -90,7 +89,7 @@ class ArrowVision {
 
                             val cx = match.maxLoc.x.toInt()
                             val cy = match.maxLoc.y.toInt()
-                            val radius = 12
+                            val radius = 18
 
                             val x1 = (cx - radius).coerceAtLeast(0)
                             val y1 = (cy - radius).coerceAtLeast(0)
@@ -192,7 +191,7 @@ class ArrowVision {
                 hypot(
                     (it.x - arrow.x).toDouble(),
                     (it.y - arrow.y).toDouble()
-                ) < 22.0
+                ) < 30.0
             }
 
             if (!duplicate) {
