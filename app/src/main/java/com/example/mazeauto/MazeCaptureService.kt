@@ -166,7 +166,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                     val count = MazeFramePipeline.framesReceived()
 
-                    if (count == 1L || count % 30L == 0L) {
+                    // 자동 클릭 중에는 프레임을 자주 확인해 안정화/제거 검증이
+                    // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
+                    if (autoPlayEnabled && count % 5L == 0L ||
+                        count == 1L || count % 30L == 0L) {
                         analyzeAndNotify(count)
                     }
                 } catch (e: Exception) {
@@ -282,22 +285,42 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val accessibility = MazeAccessibilityService.instance
         if (accessibility == null) {
             autoPlayEnabled = false
-            updateNotification("자동 클릭 중단 · 접근성 서비스가 연결되지 않음")
+            autoPlayStatus = "자동 클릭 중단 · 접근성 서비스가 연결되지 않음"
+            updateNotification(autoPlayStatus)
             return
         }
 
         val previous = previousStableArrows
-        val sameFrame = previous.isNotEmpty() &&
-            previous.size == arrows.size &&
-            previous.all { old ->
-                arrows.any { current ->
-                    current.direction == old.direction &&
+        // 1:1 근접 매칭으로 중복 후보가 여러 화살표에 동시에 대응하는
+        // 기존 안정화 판정 오류를 방지합니다.
+        val unmatched = arrows.toMutableList()
+        var matched = 0
+        if (previous.isNotEmpty() && previous.size == arrows.size) {
+            for (old in previous) {
+                val nearest = unmatched.indices
+                    .filter { unmatched[it].direction == old.direction }
+                    .minByOrNull { index ->
                         kotlin.math.hypot(
-                            (current.x - old.x).toDouble(),
-                            (current.y - old.y).toDouble()
-                        ) <= 16.0
+                            (unmatched[index].x - old.x).toDouble(),
+                            (unmatched[index].y - old.y).toDouble()
+                        )
+                    }
+                if (nearest != null) {
+                    val current = unmatched[nearest]
+                    val distance = kotlin.math.hypot(
+                        (current.x - old.x).toDouble(),
+                        (current.y - old.y).toDouble()
+                    )
+                    if (distance <= 32.0) {
+                        matched++
+                        unmatched.removeAt(nearest)
+                    }
                 }
             }
+        }
+        val sameFrame = previous.isNotEmpty() &&
+            previous.size == arrows.size &&
+            matched >= (arrows.size * 0.95).toInt().coerceAtLeast(arrows.size - 1)
         stableFrames = if (sameFrame) stableFrames + 1 else 1
         previousStableArrows = arrows
 
@@ -315,26 +338,30 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 pendingWaitFrames = 0
                 stableFrames = 0
                 previousStableArrows = emptyList()
-                updateNotification("화살표 제거 확인 · 다음 화면 분석 중")
+                autoPlayStatus = "화살표 제거 확인 · 다음 화면 분석 중"
+                updateNotification(autoPlayStatus)
                 return
             }
             pendingWaitFrames++
             if (pendingWaitFrames >= 3) {
                 autoPlayEnabled = false
                 pendingTap = null
-                updateNotification("자동 클릭 안전 중단 · 누른 화살표가 사라지지 않음")
+                autoPlayStatus = "자동 클릭 안전 중단 · 누른 화살표가 사라지지 않음"
+                updateNotification(autoPlayStatus)
             }
             return
         }
 
         if (stableFrames < 3) {
-            updateNotification("자동 클릭 대기 · 검출 안정화 $stableFrames/3")
+            autoPlayStatus = "자동 클릭 대기 · 검출 안정화 $stableFrames/3"
+            updateNotification(autoPlayStatus)
             return
         }
 
         if (arrows.isEmpty()) {
             autoPlayEnabled = false
-            updateNotification("자동 클릭 종료 · 검출된 화살표 없음")
+            autoPlayStatus = "자동 클릭 종료 · 검출된 화살표 없음"
+            updateNotification(autoPlayStatus)
             return
         }
 
@@ -349,7 +376,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         if (candidate == null) {
             autoPlayEnabled = false
-            updateNotification("자동 클릭 안전 중단 · 확실한 경로가 열린 화살표가 없음")
+            autoPlayStatus = "자동 클릭 안전 중단 · 경로가 열린 화살표 후보 없음"
+            updateNotification(autoPlayStatus)
             return
         }
 
@@ -359,9 +387,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
             if (!success) {
                 autoPlayEnabled = false
                 pendingTap = null
-                updateNotification("자동 클릭 안전 중단 · 터치 동작 실패")
+                autoPlayStatus = "자동 클릭 안전 중단 · 터치 동작 실패"
+                updateNotification(autoPlayStatus)
             } else {
-                updateNotification("화살표 터치 완료 · 제거 여부 확인 중")
+                autoPlayStatus = "화살표 터치 완료 · 제거 여부 확인 중"
+                updateNotification(autoPlayStatus)
             }
         }
     }
