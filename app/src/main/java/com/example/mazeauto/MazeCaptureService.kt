@@ -185,12 +185,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
+        
         try {
             val boardRect = Rect(
-                val arrows = arrowVision.detect(bitmap, boardRect)
-               if (!debugImageSaved && arrows.isNotEmpty()) {
-    debugImageSaved = saveDebugImage(bitmap, arrows)
-               }
                 bounds.left,
                 bounds.top,
                 bounds.width,
@@ -198,6 +195,16 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
 
             val arrows = arrowVision.detect(bitmap, boardRect)
+
+            if (!debugImageSaved && arrows.isNotEmpty()) {
+                debugImageSaved = saveDebugImage(bitmap, arrows)
+            }
+
+            val up = arrows.count { it.direction == Direction.UP }
+            val right = arrows.count { it.direction == Direction.RIGHT }
+            val down = arrows.count { it.direction == Direction.DOWN }
+            val left = arrows.count { it.direction == Direction.LEFT }
+
 
             val up = arrows.count { it.direction == Direction.UP }
             val right = arrows.count { it.direction == Direction.RIGHT }
