@@ -43,6 +43,7 @@ class MazeCaptureService : Service() {
     private var gridActivationInProgress = false
     private var gridTapSent = false
     private var gridWaitFrames = 0
+    private var mazeReadyFrames = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -68,7 +69,8 @@ class MazeCaptureService : Service() {
             gridActivationInProgress = true
             gridTapSent = false
             gridWaitFrames = 0
-            autoPlayStatus = "격자 버튼 탐색 중 · 화면 준비"
+            mazeReadyFrames = 0
+            autoPlayStatus = "미로 로딩 감지 · 화면 비율 자동 조정 중"
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -291,6 +293,24 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
     private fun handleGridActivation(bitmap: Bitmap, frameCount: Long) {
         if (!gridTapSent) {
+            val bounds = MazeFramePipeline.lastBoardBounds
+            if (bounds == null) {
+                mazeReadyFrames = 0
+                autoPlayStatus = "미로판 로딩 대기 · 화면 영역 탐색 중"
+                if (frameCount % 15L == 0L) updateNotification(autoPlayStatus)
+                return
+            }
+            val detected = arrowVision.detect(
+                bitmap,
+                Rect(bounds.left, bounds.top, bounds.width, bounds.height)
+            )
+            if (detected.size >= 10) mazeReadyFrames++ else mazeReadyFrames = 0
+            if (mazeReadyFrames < 2) {
+                autoPlayStatus = "미로판 확인 중 · 안정화 $mazeReadyFrames/2"
+                if (frameCount % 5L == 0L) updateNotification(autoPlayStatus)
+                return
+            }
+
             val center = findHashButtonCenter(bitmap)
             if (center == null) {
                 autoPlayStatus = "격자 버튼 탐색 중 · 화면 오른쪽 아래 확인"
@@ -306,7 +326,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
             gridTapSent = true
-            autoPlayStatus = "격자 버튼 터치 · 격자 표시 확인 중"
+            autoPlayStatus = "미로판 감지 완료 · 화면 비율 4:5 정규화 · # 버튼 터치"
             updateNotification(autoPlayStatus)
             accessibility.tap(center.first, center.second) { success ->
                 if (!success) {

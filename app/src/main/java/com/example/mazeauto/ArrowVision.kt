@@ -35,8 +35,14 @@ class ArrowVision {
             Utils.bitmapToMat(bitmap, rgba)
 
             val roi = rgba.submat(Rect(left, top, width, height))
-            roi.copyTo(crop)
-            roi.release()
+            try {
+                // Normalize every detected maze crop to a fixed 4:5 canvas.
+                // This is an analysis-only transform; taps are mapped back to
+                // the original screen coordinates below.
+                Imgproc.resize(roi, crop, Size(840.0, 1050.0), 0.0, 0.0, Imgproc.INTER_AREA)
+            } finally {
+                roi.release()
+            }
 
             Imgproc.cvtColor(crop, gray, Imgproc.COLOR_RGBA2GRAY)
 
@@ -54,7 +60,7 @@ class ArrowVision {
             // approximately 840 px maze board. MediaProjection may capture
             // the same screen at a larger physical resolution (e.g. 1848 px),
             // so scale the arrow template from the detected board width.
-            val boardScale = (width.toDouble() / 840.0).coerceIn(0.65, 2.4)
+            val boardScale = 1.0
             val scales = doubleArrayOf(
                 boardScale * 0.88,
                 boardScale,
@@ -85,10 +91,12 @@ class ArrowVision {
 
                             if (score < 0.76) break
 
-                            val x = match.maxLoc.x +
+                            val normalizedX = match.maxLoc.x +
                                 template.cols() / 2.0
-                            val y = match.maxLoc.y +
+                            val normalizedY = match.maxLoc.y +
                                 template.rows() / 2.0
+                            val x = normalizedX * width.toDouble() / 840.0
+                            val y = normalizedY * height.toDouble() / 1050.0
 
                             results.add(
                                 DetectedArrow(
