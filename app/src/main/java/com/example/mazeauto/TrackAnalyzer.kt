@@ -23,7 +23,7 @@ object TrackAnalyzer {
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
         // DetectedArrow is the center of the matched arrow template. Start
         // just beyond the template's forward arrowhead tip.
-        val startOffset = 17f * scale
+        val startOffset = 40f * scale
         val step = max(2, (2f * scale).toInt())
         val halfCorridor = max(2, (4f * scale).toInt())
 
