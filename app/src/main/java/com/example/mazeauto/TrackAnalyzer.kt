@@ -25,31 +25,41 @@ object TrackAnalyzer {
     ): List<DetectedArrow> {
         if (bitmap.isRecycled || arrows.isEmpty() || bounds.width <= 0 || bounds.height <= 0) return emptyList()
 
-        // Read only the maze crop. Pale gray/purple # guide lines are
-        // deliberately excluded; dark navy maze strokes remain obstacles.
+        // The game draws pale blue-gray guide lines behind the dark maze.
+        // A guide line runs parallel to an arrow's travel direction. It is
+        // continuous when the lane is clear and disappears where a dark
+        // maze stroke covers it. Therefore inspect guide-line continuity,
+        // rather than treating every dark pixel as an obstacle.
         val pixels = IntArray(bounds.width * bounds.height)
         bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
-        val mask = BooleanArray(pixels.size)
+        val guide = BooleanArray(pixels.size)
         for (i in pixels.indices) {
             val color = pixels[i]
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
-            val bl = android.graphics.Color.blue(color)
-            val maxChannel = maxOf(r, g, bl)
-            val minChannel = minOf(r, g, bl)
-            val luminance = (299 * r + 587 * g + 114 * bl) / 1000
-            val darkMazeInk = luminance < 105 && maxChannel < 145
-            // The game may color a selected/blocked arrow red. Treat red
-            // strokes as obstacles too, but never classify the pale grid as ink.
-            val redMazeInk = r > 125 && r > g * 1.35 && r > bl * 1.25 && minChannel < 150
-            mask[i] = darkMazeInk || redMazeInk
+            val b = android.graphics.Color.blue(color)
+            guide[i] = r in 185..250 && g in 185..250 &&
+                b in 200..255 && b >= r + 3 && kotlin.math.abs(r - g) <= 22
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
         val tipOffset = 13.68f * scale
-        val step = max(1f, scale)
-        val corridor = max(4, (5f * scale).toInt())
-        val requiredRun = max(2, (2f * scale).toInt())
+        val startOffset = 19f * scale
+        val longitudinalStep = max(1f, 1.5f * scale)
+        val laneSearch = max(5, (12f * scale).toInt())
+        val sampleHalfWidth = max(1, (2f * scale).toInt())
+        val brokenRunRequired = max(4f * scale, 5f)
+
+        fun guideHits(x: Int, y: Int, dx: Float, dy: Float): Int {
+            var hits = 0
+            for (offset in -sampleHalfWidth..sampleHalfWidth) {
+                val sx = if (dx == 0f) x + offset else x
+                val sy = if (dy == 0f) y + offset else y
+                if (sx in 0 until bounds.width && sy in 0 until bounds.height &&
+                    guide[sy * bounds.width + sx]) hits++
+            }
+            return hits
+        }
 
         return arrows.filter { arrow ->
             val (dx, dy) = when (arrow.direction) {
@@ -58,36 +68,57 @@ object TrackAnalyzer {
                 Direction.DOWN -> 0f to 1f
                 Direction.LEFT -> -1f to 0f
             }
+
             val originX = arrow.x + dx * tipOffset
             val originY = arrow.y + dy * tipOffset
-            val maxDistance = when (arrow.direction) {
-                Direction.UP -> originY - bounds.top
-                Direction.DOWN -> bounds.bottom - originY
-                Direction.LEFT -> originX - bounds.left
-                Direction.RIGHT -> bounds.right - originX
-            }.coerceAtLeast(0f)
+            val localX = (originX - bounds.left).toInt()
+            val localY = (originY - bounds.top).toInt()
 
-            var distance = 2f * scale
-            var consecutiveHits = 0
-            var blocked = false
-            while (distance < maxDistance - 4f * scale && !blocked) {
-                val px = (originX + dx * distance).toInt() - bounds.left
-                val py = (originY + dy * distance).toInt() - bounds.top
-                var inkAcrossRay = 0
-                for (offset in -corridor..corridor) {
-                    val x = if (dx == 0f) px + offset else px
-                    val y = if (dy == 0f) py + offset else py
-                    if (x !in 0 until bounds.width || y !in 0 until bounds.height) continue
-                    if (mask[y * bounds.width + x]) inkAcrossRay++
+            // Find the guide line nearest the arrow's centerline. Lock onto
+            // this one line so a neighboring grid row/column cannot hide a gap.
+            var laneOffset = 0
+            var bestLaneHits = -1
+            for (offset in -laneSearch..laneSearch) {
+                val x = if (dx == 0f) localX + offset else localX
+                val y = if (dy == 0f) localY + offset else localY
+                val hits = guideHits(x, y, dx, dy)
+                if (hits > bestLaneHits) {
+                    bestLaneHits = hits
+                    laneOffset = offset
                 }
-
-                // Outlined tracks have a hollow center: one or both dark
-                // borders within the corridor are enough to count as a hit.
-                consecutiveHits = if (inkAcrossRay >= 1) consecutiveHits + 1 else 0
-                if (consecutiveHits >= requiredRun) blocked = true
-                distance += step
             }
-            !blocked
+            if (bestLaneHits <= 0) {
+                // No reliable guide line beside this arrow: fail closed.
+                false
+            } else {
+                val laneX = if (dx == 0f) localX + laneOffset else localX
+                val laneY = if (dy == 0f) localY + laneOffset else localY
+                val maxDistance = when (arrow.direction) {
+                    Direction.UP -> laneY.toFloat()
+                    Direction.DOWN -> (bounds.height - 1 - laneY).toFloat()
+                    Direction.LEFT -> laneX.toFloat()
+                    Direction.RIGHT -> (bounds.width - 1 - laneX).toFloat()
+                }.coerceAtLeast(0f)
+
+                var distance = startOffset
+                var brokenDistance = 0f
+                var blocked = false
+                var sawGuideAfterArrow = false
+                while (distance < maxDistance - 3f * scale && !blocked) {
+                    val x = (laneX + dx * distance).toInt()
+                    val y = (laneY + dy * distance).toInt()
+                    val hits = guideHits(x, y, dx, dy)
+                    if (hits > 0) {
+                        sawGuideAfterArrow = true
+                        brokenDistance = 0f
+                    } else if (sawGuideAfterArrow) {
+                        brokenDistance += longitudinalStep
+                        if (brokenDistance >= brokenRunRequired) blocked = true
+                    }
+                    distance += longitudinalStep
+                }
+                sawGuideAfterArrow && !blocked
+            }
         }
     }
 
