@@ -12,9 +12,11 @@ import kotlin.math.min
 object TrackAnalyzer {
 
     /**
-     * Label connected dark strokes once. Only components that contain a
-     * detected arrowhead can block another arrow; maze borders and UI lines
-     * are ignored. This avoids treating every dark pixel as an obstacle.
+     * Tests the actual straight exit ray against every visible maze stroke.
+     * Track artwork is drawn as thin outlined tubes, so connected-component
+     * ownership is unreliable: the two tube edges may be separate components
+     * and the arrowhead center may lie in white space. A ray mask test avoids
+     * that failure mode.
      */
     fun findOpenArrows(
         arrows: List<DetectedArrow>,
@@ -22,78 +24,71 @@ object TrackAnalyzer {
         bounds: MazeBoardBounds
     ): List<DetectedArrow> {
         if (bitmap.isRecycled || arrows.isEmpty() || bounds.width <= 0 || bounds.height <= 0) return emptyList()
-        val rgba = org.opencv.core.Mat()
-        val gray = org.opencv.core.Mat()
-        val binary = org.opencv.core.Mat()
-        val labels = org.opencv.core.Mat()
-        try {
-            org.opencv.android.Utils.bitmapToMat(bitmap, rgba)
-            val roi = rgba.submat(org.opencv.core.Rect(bounds.left, bounds.top, bounds.width, bounds.height))
-            try {
-                org.opencv.imgproc.Imgproc.cvtColor(roi, gray, org.opencv.imgproc.Imgproc.COLOR_RGBA2GRAY)
-            } finally { roi.release() }
-            org.opencv.imgproc.Imgproc.threshold(gray, binary, 125.0, 255.0, org.opencv.imgproc.Imgproc.THRESH_BINARY_INV)
-            org.opencv.imgproc.Imgproc.connectedComponents(binary, labels, 8, org.opencv.core.CvType.CV_32S)
 
-            val componentByArrow = arrows.associateWith { arrow ->
-                var bestLabel = 0
-                var bestDistance = Int.MAX_VALUE
-                val cx = arrow.x.toInt() - bounds.left
-                val cy = arrow.y.toInt() - bounds.top
-                for (radius in 0..12) {
-                    for (dy in -radius..radius) for (dx in -radius..radius) {
-                        if (kotlin.math.abs(dx) != radius && kotlin.math.abs(dy) != radius) continue
-                        val x = cx + dx
-                        val y = cy + dy
-                        if (x !in 0 until labels.cols() || y !in 0 until labels.rows()) continue
-                        val label = labels.get(y, x)?.get(0)?.toInt() ?: 0
-                        if (label > 0) {
-                            val distance = dx * dx + dy * dy
-                            if (distance < bestDistance) { bestDistance = distance; bestLabel = label }
-                        }
-                    }
-                    if (bestLabel > 0) break
-                }
-                bestLabel
+        val pixels = IntArray(bounds.width * bounds.height)
+        bitmap.getPixels(
+            pixels, 0, bounds.width,
+            bounds.left, bounds.top,
+            bounds.width, bounds.height
+        )
+
+        // Use a binary mask of dark/colored track strokes. Red selected arrows
+        // are included as obstacles as well as the normal navy strokes.
+        val mask = BooleanArray(pixels.size)
+        for (i in pixels.indices) {
+            val color = pixels[i]
+            val r = android.graphics.Color.red(color)
+            val g = android.graphics.Color.green(color)
+            val b = android.graphics.Color.blue(color)
+            val luminance = (299 * r + 587 * g + 114 * b) / 1000
+            mask[i] = luminance < 155 && (maxOf(r, g, b) < 205)
+        }
+
+        val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
+        val step = 1f * scale
+        val corridor = max(2, (2.5f * scale).toInt())
+        val tipOffset = 0.38f * 36f * scale
+
+        return arrows.filter { arrow ->
+            val (dx, dy) = when (arrow.direction) {
+                Direction.UP -> 0f to -1f
+                Direction.RIGHT -> 1f to 0f
+                Direction.DOWN -> 0f to 1f
+                Direction.LEFT -> -1f to 0f
             }
-            val arrowComponents = componentByArrow.values.filter { it > 0 }.toSet()
-            if (arrowComponents.isEmpty()) return emptyList()
-            val scale = (bounds.width.toFloat() / 840f).coerceIn(0.65f, 2.4f)
-            return arrows.filter { arrow ->
-                val own = componentByArrow[arrow] ?: 0
-                if (own <= 0) return@filter false
-                val (dx, dy) = when (arrow.direction) {
-                    Direction.UP -> 0f to -1f
-                    Direction.RIGHT -> 1f to 0f
-                    Direction.DOWN -> 0f to 1f
-                    Direction.LEFT -> -1f to 0f
-                }
-                val maxDistance = when (arrow.direction) {
-                    Direction.UP -> arrow.y - bounds.top
-                    Direction.DOWN -> bounds.bottom - arrow.y
-                    Direction.LEFT -> arrow.x - bounds.left
-                    Direction.RIGHT -> bounds.right - arrow.x
-                }
-                var distance = 18f * scale
-                var blocked = false
-                while (distance < maxDistance && !blocked) {
-                    val x = (arrow.x + dx * distance).toInt() - bounds.left
-                    val y = (arrow.y + dy * distance).toInt() - bounds.top
-                    if (x in 0 until labels.cols() && y in 0 until labels.rows()) {
-                        for (side in -3..3) {
-                            val sx = if (dx == 0f) x + side else x
-                            val sy = if (dy == 0f) y + side else y
-                            if (sx !in 0 until labels.cols() || sy !in 0 until labels.rows()) continue
-                            val label = labels.get(sy, sx)?.get(0)?.toInt() ?: 0
-                            if (label > 0 && label != own && label in arrowComponents) { blocked = true; break }
-                        }
-                    }
-                    distance += max(1, (2f * scale).toInt())
-                }
-                !blocked
+
+            // DetectedArrow is the template center. The arrow tip is 38% of
+            // template size toward its facing direction.
+            val originX = arrow.x + dx * tipOffset
+            val originY = arrow.y + dy * tipOffset
+            val edgeDistance = when (arrow.direction) {
+                Direction.UP -> originY - bounds.top
+                Direction.DOWN -> bounds.bottom - originY
+                Direction.LEFT -> originX - bounds.left
+                Direction.RIGHT -> bounds.right - originX
             }
-        } finally {
-            rgba.release(); gray.release(); binary.release(); labels.release()
+
+            var distance = 4f * scale
+            var consecutiveHitSamples = 0
+            var blocked = false
+            while (distance < edgeDistance - 3f * scale && !blocked) {
+                val cx = (originX + dx * distance).toInt() - bounds.left
+                val cy = (originY + dy * distance).toInt() - bounds.top
+                var darkHits = 0
+
+                for (offset in -corridor..corridor) {
+                    val x = if (dx == 0f) cx + offset else cx
+                    val y = if (dy == 0f) cy + offset else cy
+                    if (x !in 0 until bounds.width || y !in 0 until bounds.height) continue
+                    if (mask[y * bounds.width + x]) darkHits++
+                }
+
+                // Require a small continuous stroke, not an isolated noisy pixel.
+                consecutiveHitSamples = if (darkHits >= 2) consecutiveHitSamples + 1 else 0
+                if (consecutiveHitSamples >= max(2, (2f * scale).toInt())) blocked = true
+                distance += step
+            }
+            !blocked
         }
     }
 
