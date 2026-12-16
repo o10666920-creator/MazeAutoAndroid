@@ -85,7 +85,9 @@ class MazeCaptureService : Service() {
                         "${MazeFramePipeline.lastFrameHeight}"
 
                     updateNotification(
-                        "캡처 정상 · $size · 프레임 $count개"
+                        
+"캡처 정상 · $size · 프레임 ${count}개"
+
                     )
                 }
             } finally {
