@@ -57,7 +57,6 @@ object MazeFramePipeline {
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val offset = base + y * rowStride + x * pixelStride
-
                 if (offset + 3 >= buffer.limit()) continue
 
                 val r = buffer.get(offset).toInt() and 0xFF
@@ -88,37 +87,49 @@ object MazeFramePipeline {
         width: Int,
         height: Int
     ): MazeBoardBounds? {
-        // Find the region containing dark maze lines.
-        val step = 2
-        var minX = width
-        var minY = height
-        var maxX = -1
-        var maxY = -1
+        val columnCounts = IntArray(width)
+        val rowCounts = IntArray(height)
 
-        for (y in 0 until height step step) {
-            for (x in 0 until width step step) {
+        for (y in 0 until height step 2) {
+            for (x in 0 until width step 2) {
                 val color = pixels[y * width + x]
+
                 val r = Color.red(color)
                 val g = Color.green(color)
                 val b = Color.blue(color)
 
-                val dark = r < 65 && g < 65 && b < 95
-                if (dark) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+                if (r < 65 && g < 65 && b < 100) {
+                    columnCounts[x] += 1
+                    rowCounts[y] += 1
                 }
             }
         }
 
-        if (maxX <= minX || maxY <= minY) return null
+        // UI icons and short lines are excluded by requiring
+        // long, continuous maze-line activity in each axis.
+        val columnThreshold = height * 0.075 / 2.0
+        val rowThreshold = width * 0.075 / 2.0
 
-        // Reject tiny detections and UI-only regions.
-        if (maxX - minX < width / 3) return null
-        if (maxY - minY < height / 3) return null
+        val activeColumns = columnCounts.indices.filter {
+            columnCounts[it] >= columnThreshold
+        }
 
-        val margin = 3
+        val activeRows = rowCounts.indices.filter {
+            rowCounts[it] >= rowThreshold
+        }
+
+        if (activeColumns.isEmpty() || activeRows.isEmpty()) return null
+
+        val minX = activeColumns.first()
+        val maxX = activeColumns.last()
+        val minY = activeRows.first()
+        val maxY = activeRows.last()
+
+        if (maxX - minX < width * 0.45) return null
+        if (maxY - minY < height * 0.45) return null
+
+        val margin = 4
+
         return MazeBoardBounds(
             (minX - margin).coerceAtLeast(0),
             (minY - margin).coerceAtLeast(0),
