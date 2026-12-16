@@ -17,6 +17,7 @@ import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import org.opencv.core.Rect
+import org.opencv.android.OpenCVLoader
 
 class MazeCaptureService : Service() {
 
@@ -25,6 +26,7 @@ class MazeCaptureService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
 
     private val arrowVision = ArrowVision()
+    private var openCvReady = false
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -79,9 +81,14 @@ class MazeCaptureService : Service() {
                 Handler(Looper.getMainLooper())
             )
 
-            startCapture()
-            updateNotification("화면 캡처가 시작되었습니다.")
+            openCvReady = OpenCVLoader.initLocal()
 
+if (!openCvReady) {
+    throw IllegalStateException("OpenCV 초기화 실패")
+}
+
+startCapture()
+updateNotification("화면 캡처가 시작되었습니다.")
         } catch (e: SecurityException) {
             updateNotification("화면 캡처 보안 오류: ${e.message}")
             releaseCapture(true)
@@ -149,6 +156,10 @@ class MazeCaptureService : Service() {
     }
 
     private fun analyzeAndNotify(frameCount: Long) {
+        if (!openCvReady) {
+    updateNotification("OpenCV 초기화 대기 중")
+    return
+        }
         val width = MazeFramePipeline.lastFrameWidth
         val height = MazeFramePipeline.lastFrameHeight
         val bounds = MazeFramePipeline.lastBoardBounds
