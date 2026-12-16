@@ -49,7 +49,17 @@ class ArrowVision {
             )
 
             val results = mutableListOf<DetectedArrow>()
-            val scales = doubleArrayOf(0.85, 1.0, 1.15)
+
+            // The reference game screenshot is 1160 px wide with an
+            // approximately 840 px maze board. MediaProjection may capture
+            // the same screen at a larger physical resolution (e.g. 1848 px),
+            // so scale the arrow template from the detected board width.
+            val boardScale = (width.toDouble() / 840.0).coerceIn(0.65, 2.4)
+            val scales = doubleArrayOf(
+                boardScale * 0.88,
+                boardScale,
+                boardScale * 1.12
+            )
 
             for (direction in Direction.values()) {
                 for (scale in scales) {
