@@ -588,16 +588,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
     val output = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(output)
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.RED
         style = Paint.Style.STROKE
         strokeWidth = 4f
         textSize = 24f
     }
-
-    // Draw the analyzed path on the saved capture, not on the live game.
-    // Blue = guide remains continuous; orange = guide is interrupted;
-    // gray = insufficient guide evidence, so autoplay will not click it.
     val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 7f
@@ -607,6 +603,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         style = Paint.Style.STROKE
         strokeWidth = 5f
     }
+
     for (check in pathChecks) {
         pathPaint.color = when (check.clear) {
             true -> Color.rgb(30, 130, 245)
@@ -617,47 +614,58 @@ updateNotification("화면 캡처가 시작되었습니다.")
         markerPaint.color = pathPaint.color
         canvas.drawCircle(check.startX, check.startY, 10f, markerPaint)
     }
-
     for (arrow in arrows) {
-        val x = arrow.x
-        val y = arrow.y
-        paint.color = Color.RED
-        canvas.drawCircle(x, y, 15f, paint)
-        canvas.drawText(arrow.direction.name, x + 16f, y - 16f, paint)
+        arrowPaint.color = Color.RED
+        canvas.drawCircle(arrow.x, arrow.y, 15f, arrowPaint)
+        arrowPaint.style = Paint.Style.FILL
+        canvas.drawText(arrow.direction.name, arrow.x + 16f, arrow.y - 16f, arrowPaint)
+        arrowPaint.style = Paint.Style.STROKE
     }
 
+    var savedUri: android.net.Uri? = null
     return try {
+        val fileName = "MazeDetection_${System.currentTimeMillis()}.png"
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "MazeDetection.png")
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(
-                MediaStore.Images.Media.RELATIVE_PATH,
-                "Pictures/MazeAuto"
-            )
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MazeAuto")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
         }
 
         val uri = contentResolver.insert(
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             values
-        ) ?: return false
+        ) ?: throw IllegalStateException("갤러리 파일 항목 생성 실패")
+        savedUri = uri
 
-        val stream = contentResolver.openOutputStream(uri)
-            ?: return false
+        val compressed = contentResolver.openOutputStream(uri, "w")?.use { stream ->
+            output.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        } ?: false
+        if (!compressed) throw IllegalStateException("PNG 이미지 기록 실패")
 
-        stream.use {
-            output.compress(Bitmap.CompressFormat.PNG, 100, it)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val publish = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            val updated = contentResolver.update(uri, publish, null, null)
+            if (updated <= 0) throw IllegalStateException("갤러리 공개 처리 실패")
         }
 
-        updateNotification("검출 이미지 저장 완료 · 사진 갤러리 확인")
+        updateNotification("분석 캡처 저장 완료 · 갤러리 > 앨범 > MazeAuto")
         true
-
     } catch (e: Exception) {
-        updateNotification("검출 이미지 저장 실패: ${e.message}")
+        savedUri?.let { uri ->
+            try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+        }
+        updateNotification("분석 캡처 저장 실패 · ${e.javaClass.simpleName}: ${e.message}")
         false
     } finally {
         output.recycle()
     }
-    }
+}
+
     private fun releaseCapture(stopProjection: Boolean) {
         virtualDisplay?.release()
         virtualDisplay = null
