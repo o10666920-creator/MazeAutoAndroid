@@ -203,7 +203,11 @@ class ArrowVision {
             val y1 = ((hintTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
             val x2 = ((hintLeft + hintWidth - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
             val y2 = ((hintTop + hintHeight - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            if (x2 > x1 && y2 > y1) binary.submat(y1, y2, x1, x2).setTo(Scalar(0.0))
+            if (x2 > x1 && y2 > y1) {
+                val region = binary.submat(y1, y2, x1, x2)
+                region.setTo(Scalar(0.0))
+                region.release()
+            }
         }
 
         val hashLeft = left + (width * 0.84f).toInt()

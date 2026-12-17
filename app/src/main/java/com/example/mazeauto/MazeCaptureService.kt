@@ -553,7 +553,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             .groupBy({ it.first }, { it.second })
         val nodesById = arrows.indices.associateWith { arrows[it] }
         val candidate = TrackAnalyzer.findOpenArrows(
-            arrows.filter { it.confidence >= 0.76 },
+            arrows.filter { it.confidence >= 0.72 },
             bitmap,
             bounds
         ).maxByOrNull { it.confidence }
