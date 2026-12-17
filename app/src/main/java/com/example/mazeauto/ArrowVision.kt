@@ -132,7 +132,7 @@ class ArrowVision {
                 }
             }
 
-            return deduplicate(results, (18.0 * boardScale).coerceIn(14.0, 48.0))
+            return deduplicate(results, (20.0 * boardScale).coerceIn(16.0, 52.0))
 
         } finally {
             rgba.release()
@@ -236,15 +236,15 @@ class ArrowVision {
         val output = mutableListOf<DetectedArrow>()
 
         for (arrow in input.sortedByDescending { it.confidence }) {
-            // Suppress only duplicate detections of the SAME orientation.
-            // The old direction-blind 32 px suppression could erase a real
-            // nearby arrow pointing another way.
+            // A single physical arrow can match multiple rotated templates
+            // at almost the same center, especially where maze strokes cross.
+            // Keep the strongest orientation at that location. The radius is
+            // tied to the scaled arrow template, not a fixed screen pixel count.
             val duplicate = output.any {
-                it.direction == arrow.direction &&
-                    hypot(
-                        (it.x - arrow.x).toDouble(),
-                        (it.y - arrow.y).toDouble()
-                    ) < sameDirectionRadius
+                hypot(
+                    (it.x - arrow.x).toDouble(),
+                    (it.y - arrow.y).toDouble()
+                ) < sameDirectionRadius
             }
 
             if (!duplicate) output.add(arrow)
