@@ -36,10 +36,10 @@ class ArrowVision {
 
             val roi = rgba.submat(Rect(left, top, width, height))
             try {
-                // Keep the original aspect ratio. Stretching the board to a
-                // fixed 4:5 canvas deforms arrowheads and makes orientations
-                // harder to distinguish on screens with different board ratios.
-                roi.copyTo(crop)
+                // Downscale uniformly to a fixed working width. This keeps
+                // arrow geometry intact while greatly reducing per-frame cost.
+                val workHeight = (height.toDouble() * 840.0 / width.toDouble()).coerceAtLeast(1.0)
+                Imgproc.resize(roi, crop, Size(840.0, workHeight), 0.0, 0.0, Imgproc.INTER_AREA)
             } finally {
                 roi.release()
             }
@@ -56,16 +56,14 @@ class ArrowVision {
 
             val results = mutableListOf<DetectedArrow>()
 
-            // Scale templates uniformly from the detected board dimensions.
-            // The source crop remains un-stretched, preserving arrow geometry.
-            val boardScale = kotlin.math.sqrt(
-                (width.toDouble() / 840.0) * (height.toDouble() / 1050.0)
-            ).coerceIn(0.55, 2.8)
-            val scales = doubleArrayOf(
-                boardScale * 0.90,
-                boardScale,
-                boardScale * 1.10
-            )
+            // Templates are defined for the 840 px working image.
+            val boardScale = 1.0
+            val scales = doubleArrayOf(0.88, 1.0, 1.12)
+
+            // The hint pill and # control overlap the board. If their
+            // characteristic colors are present, mask only their covered
+            // corner regions so UI artwork cannot become fake arrows.
+            maskCoveredControls(bitmap, left, top, width, height, binary)
 
             for (direction in Direction.values()) {
                 for (scale in scales) {
@@ -89,21 +87,25 @@ class ArrowVision {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
-                            // Reject weak partial matches: maze corners and
-                            // crossings often resemble only part of an arrow.
-                            if (score < 0.76) break
+                            // Pass 1 is deliberately permissive to avoid
+                            // losing real arrows. Pass 2 validates arrow shape.
+                            if (score < 0.72) break
 
                             val x = match.maxLoc.x + template.cols() / 2.0
                             val y = match.maxLoc.y + template.rows() / 2.0
 
-                            results.add(
-                                DetectedArrow(
-                                    (left + x).toFloat(),
-                                    (top + y).toFloat(),
-                                    direction,
-                                    score
+                            if (validateShape(binary, match.maxLoc.x.toInt(),
+                                    match.maxLoc.y.toInt(), template)) {
+                                val scaleBack = width.toDouble() / 840.0
+                                results.add(
+                                    DetectedArrow(
+                                        (left + x * scaleBack).toFloat(),
+                                        (top + y * scaleBack).toFloat(),
+                                        direction,
+                                        score
+                                    )
                                 )
-                            )
+                            }
 
                             val cx = match.maxLoc.x.toInt()
                             val cy = match.maxLoc.y.toInt()
@@ -132,13 +134,98 @@ class ArrowVision {
                 }
             }
 
-            return deduplicate(results, (20.0 * boardScale).coerceIn(16.0, 52.0))
+            return deduplicate(results, 20.0)
 
         } finally {
             rgba.release()
             crop.release()
             gray.release()
             binary.release()
+        }
+    }
+
+    private fun validateShape(
+        binary: Mat,
+        x: Int,
+        y: Int,
+        template: Mat
+    ): Boolean {
+        // Pass 2: compare the candidate's actual ink against the arrow mask.
+        // Require both coverage of the expected arrow and enough purity to
+        // reject maze corners/line crossings that only resemble an arrow.
+        var expected = 0
+        var matched = 0
+        var actual = 0
+        for (ty in 0 until template.rows()) {
+            for (tx in 0 until template.cols()) {
+                val px = x + tx
+                val py = y + ty
+                if (px !in 0 until binary.cols() || py !in 0 until binary.rows()) continue
+                val isExpected = template.get(ty, tx)[0] > 0.0
+                val isInk = binary.get(py, px)[0] > 0.0
+                if (isExpected) {
+                    expected++
+                    if (isInk) matched++
+                }
+                if (isInk) actual++
+            }
+        }
+        if (expected == 0 || actual == 0) return false
+        val recall = matched.toDouble() / expected
+        val precision = matched.toDouble() / actual
+        return recall >= 0.56 && precision >= 0.34
+    }
+
+    private fun maskCoveredControls(
+        bitmap: Bitmap,
+        left: Int,
+        top: Int,
+        width: Int,
+        height: Int,
+        binary: Mat
+    ) {
+        val hintLeft = left + (width * 0.80f).toInt()
+        val hintTop = top
+        val hintWidth = (width * 0.20f).toInt()
+        val hintHeight = (height * 0.16f).toInt()
+        var hintBlue = 0
+        for (y in hintTop until (hintTop + hintHeight).coerceAtMost(bitmap.height) step 3) {
+            for (x in hintLeft until (hintLeft + hintWidth).coerceAtMost(bitmap.width) step 3) {
+                val c = bitmap.getPixel(x, y)
+                val r = android.graphics.Color.red(c)
+                val g = android.graphics.Color.green(c)
+                val b = android.graphics.Color.blue(c)
+                if (b > 185 && b > r * 1.35 && b > g * 1.12 && r < 155 && g < 190) hintBlue++
+            }
+        }
+        if (hintBlue > 35) {
+            val x1 = ((hintLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y1 = ((hintTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            val x2 = ((hintLeft + hintWidth - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y2 = ((hintTop + hintHeight - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            if (x2 > x1 && y2 > y1) binary.submat(y1, y2, x1, x2).setTo(Scalar(0.0))
+        }
+
+        val hashLeft = left + (width * 0.84f).toInt()
+        val hashTop = top + (height * 0.82f).toInt()
+        val hashWidth = (width * 0.16f).toInt()
+        val hashHeight = (height * 0.18f).toInt()
+        var hashBg = 0
+        for (y in hashTop until (hashTop + hashHeight).coerceAtMost(bitmap.height) step 3) {
+            for (x in hashLeft until (hashLeft + hashWidth).coerceAtMost(bitmap.width) step 3) {
+                val c = bitmap.getPixel(x, y)
+                val r = android.graphics.Color.red(c)
+                val g = android.graphics.Color.green(c)
+                val b = android.graphics.Color.blue(c)
+                if (r in 175..245 && g in 175..245 && b > r + 8 && b > g + 2) hashBg++
+            }
+        }
+        if (hashBg > 35) {
+            val x1 = ((hashLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y1 = ((hashTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            val x2 = ((hashLeft + hashWidth - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y2 = ((hashTop + hashHeight - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            if (x2 > x1 && y2 > y1) binary.submat(y1, y2, x1, x2).setTo(Scalar(0.0))
         }
     }
 

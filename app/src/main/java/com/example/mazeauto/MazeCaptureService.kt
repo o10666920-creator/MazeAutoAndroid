@@ -46,6 +46,7 @@ class MazeCaptureService : Service() {
     private var mazeReadyFrames = 0
     private var zoomGestureSent = false
     private var zoomWaitFrames = 0
+    private var lastAnalysisAt = 0L
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -182,8 +183,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                     // 자동 클릭 중에는 프레임을 자주 확인해 안정화/제거 검증이
                     // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
-                    if (autoPlayEnabled || gridActivationInProgress ||
-                        count == 1L || count % 30L == 0L) {
+                    val now = System.currentTimeMillis()
+                    if (gridActivationInProgress ||
+                        (autoPlayEnabled && now - lastAnalysisAt >= 90L) ||
+                        (!autoPlayEnabled && count == 1L) ||
+                        (!autoPlayEnabled && count % 30L == 0L)) {
+                        lastAnalysisAt = now
                         analyzeAndNotify(count)
                     }
                 } catch (e: Exception) {
@@ -304,11 +309,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 if (frameCount % 15L == 0L) updateNotification(autoPlayStatus)
                 return
             }
-            val detected = arrowVision.detect(
-                bitmap,
-                Rect(bounds.left, bounds.top, bounds.width, bounds.height)
-            )
-            if (detected.size >= 10) mazeReadyFrames++ else mazeReadyFrames = 0
+            // Do not run the expensive arrow detector before zoom/grid setup.
+            // Two stable board-bound frames are enough to begin the setup flow.
+            if (bounds.width >= bitmap.width * 0.45f &&
+                bounds.height >= bitmap.height * 0.45f) mazeReadyFrames++ else mazeReadyFrames = 0
             if (mazeReadyFrames < 2) {
                 autoPlayStatus = "미로판 확인 중 · 안정화 $mazeReadyFrames/2"
                 if (frameCount % 5L == 0L) updateNotification(autoPlayStatus)
@@ -326,11 +330,13 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
                 val cx = (bounds.left + bounds.right) / 2f
                 val cy = (bounds.top + bounds.bottom) / 2f
-                val span = minOf(bounds.width, bounds.height) * 0.72f
+                // Strong inward pinch for the largest practical zoom-out
+                // supported by the game, centered on the detected board.
+                val span = minOf(bounds.width, bounds.height) * 0.92f
                 zoomGestureSent = true
                 autoPlayStatus = "미로판 전체 맞춤 · 핀치 줌아웃 실행"
                 updateNotification(autoPlayStatus)
-                accessibility.pinchZoomOut(cx, cy, span, span * 0.78f) { success ->
+                accessibility.pinchZoomOut(cx, cy, span, span * 0.18f) { success ->
                     if (success) {
                         zoomWaitFrames = 0
                         autoPlayStatus = "화면 축소 적용 대기 · 새 프레임 확인 중"
@@ -361,7 +367,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
             gridTapSent = true
-            autoPlayStatus = "미로판 감지 완료 · 화면 비율 4:5 정규화 · # 버튼 터치"
+            autoPlayStatus = "화면 축소 완료 · # 격자 버튼 터치"
             updateNotification(autoPlayStatus)
             accessibility.tap(center.first, center.second) { success ->
                 if (!success) {
