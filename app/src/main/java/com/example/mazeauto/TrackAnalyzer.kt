@@ -40,7 +40,7 @@ object TrackAnalyzer {
         if (bitmap.isRecycled || arrows.isEmpty() || bounds.width <= 0 || bounds.height <= 0) return emptyList()
 
         val pixels = IntArray(bounds.width * bounds.height)
-        bitmap.getPixels(pixels, 0, bounds.width, bounds.top, bounds.width, bounds.height)
+        bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
         val guide = BooleanArray(pixels.size)
         for (i in pixels.indices) {
             val color = pixels[i]
@@ -117,6 +117,7 @@ object TrackAnalyzer {
             } else {
                 var distance = startOffset
                 var missingRun = 0f
+                var missingStart: Float? = null
                 var guideSamples = 0
                 var blockedAt: Float? = null
                 while (distance < maxDistance - 3f * scale && blockedAt == null) {
@@ -125,15 +126,11 @@ object TrackAnalyzer {
                     if (hasGuide(x, y, dx, dy)) {
                         guideSamples++
                         missingRun = 0f
+                        missingStart = null
                     } else if (guideSamples > 0) {
-                        if (missingRun == 0f) {
-                            // Remember the beginning of this missing section.
-                            blockedAt = distance
-                        }
+                        if (missingStart == null) missingStart = distance
                         missingRun += step
-                        if (missingRun < maxAllowedGap) {
-                            blockedAt = null
-                        }
+                        if (missingRun >= maxAllowedGap) blockedAt = missingStart
                     }
                     distance += step
                 }
