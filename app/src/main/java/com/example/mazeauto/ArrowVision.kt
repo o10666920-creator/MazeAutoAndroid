@@ -85,13 +85,13 @@ class ArrowVision {
                             Imgproc.TM_CCOEFF_NORMED
                         )
 
-                        for (attempt in 0 until 12) {
+                        for (attempt in 0 until 40) {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
                             // Reject weak partial matches: maze corners and
                             // crossings often resemble only part of an arrow.
-                            if (score < 0.82) break
+                            if (score < 0.76) break
 
                             val x = match.maxLoc.x + template.cols() / 2.0
                             val y = match.maxLoc.y + template.rows() / 2.0
