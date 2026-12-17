@@ -70,6 +70,7 @@ class MazeCaptureService : Service() {
             }
             autoPlayEnabled = false
             gridActivationInProgress = true
+            debugImageSaved = false
             gridTapSent = false
             gridWaitFrames = 0
             mazeReadyFrames = 0
@@ -251,9 +252,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
 
             val arrows = arrowVision.detect(bitmap, boardRect)
+            val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
             if (!debugImageSaved && arrows.isNotEmpty()) {
-                debugImageSaved = saveDebugImage(bitmap, arrows)
+                debugImageSaved = saveDebugImage(bitmap, arrows, pathChecks)
             }
 
             val up = arrows.count { it.direction == Direction.UP }
@@ -272,7 +274,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
             val solution = MazeSolver.solve(nodes, dependencies)
 
-            processAutoPlay(arrows, dependencies, bitmap, bounds)
+            processAutoPlay(arrows, dependencies, pathChecks)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -461,8 +463,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     private fun processAutoPlay(
         arrows: List<DetectedArrow>,
         dependencies: List<ArrowDependency>,
-        bitmap: Bitmap,
-        bounds: MazeBoardBounds
+        pathChecks: List<TrackAnalyzer.PathCheck>
     ) {
         if (!autoPlayEnabled) return
 
@@ -552,11 +553,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val blockedIds = dependencies.map { it.blockedArrowId to it.blockerArrowId }
             .groupBy({ it.first }, { it.second })
         val nodesById = arrows.indices.associateWith { arrows[it] }
-        val candidate = TrackAnalyzer.findOpenArrows(
-            arrows.filter { it.confidence >= 0.72 },
-            bitmap,
-            bounds
-        ).maxByOrNull { it.confidence }
+        val candidate = pathChecks
+            .filter { it.clear == true && it.arrow.confidence >= 0.72 }
+            .maxByOrNull { it.arrow.confidence }
+            ?.arrow
 
         if (candidate == null) {
             autoPlayEnabled = false
@@ -582,7 +582,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
     private fun saveDebugImage(
     source: Bitmap,
-    arrows: List<DetectedArrow>
+    arrows: List<DetectedArrow>,
+    pathChecks: List<TrackAnalyzer.PathCheck>
 ): Boolean {
     val output = source.copy(Bitmap.Config.ARGB_8888, true)
     val canvas = Canvas(output)
@@ -594,20 +595,34 @@ updateNotification("화면 캡처가 시작되었습니다.")
         textSize = 24f
     }
 
+    // Draw the analyzed path on the saved capture, not on the live game.
+    // Blue = guide remains continuous; orange = guide is interrupted;
+    // gray = insufficient guide evidence, so autoplay will not click it.
+    val pathPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 7f
+        strokeCap = Paint.Cap.ROUND
+    }
+    val markerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+    }
+    for (check in pathChecks) {
+        pathPaint.color = when (check.clear) {
+            true -> Color.rgb(30, 130, 245)
+            false -> Color.rgb(245, 135, 25)
+            null -> Color.GRAY
+        }
+        canvas.drawLine(check.startX, check.startY, check.endX, check.endY, pathPaint)
+        markerPaint.color = pathPaint.color
+        canvas.drawCircle(check.startX, check.startY, 10f, markerPaint)
+    }
+
     for (arrow in arrows) {
         val x = arrow.x
         val y = arrow.y
-
+        paint.color = Color.RED
         canvas.drawCircle(x, y, 15f, paint)
-
-        val (dx, dy) = when (arrow.direction) {
-            Direction.UP -> Pair(0f, -30f)
-            Direction.RIGHT -> Pair(30f, 0f)
-            Direction.DOWN -> Pair(0f, 30f)
-            Direction.LEFT -> Pair(-30f, 0f)
-        }
-
-        canvas.drawLine(x, y, x + dx, y + dy, paint)
         canvas.drawText(arrow.direction.name, x + 16f, y - 16f, paint)
     }
 

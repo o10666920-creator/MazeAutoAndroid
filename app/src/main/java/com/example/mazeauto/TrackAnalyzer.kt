@@ -18,18 +18,29 @@ object TrackAnalyzer {
      * and the arrowhead center may lie in white space. A ray mask test avoids
      * that failure mode.
      */
-    fun findOpenArrows(
+    data class PathCheck(
+        val arrow: DetectedArrow,
+        val clear: Boolean?,
+        val startX: Float,
+        val startY: Float,
+        val endX: Float,
+        val endY: Float
+    )
+
+    /**
+     * Analyze each arrow's forward guide lane once. The returned coordinates
+     * are used both for the diagnostic overlay and the autoplay decision, so
+     * the colored line and the click decision cannot disagree.
+     */
+    fun analyzePaths(
         arrows: List<DetectedArrow>,
         bitmap: Bitmap,
         bounds: MazeBoardBounds
-    ): List<DetectedArrow> {
+    ): List<PathCheck> {
         if (bitmap.isRecycled || arrows.isEmpty() || bounds.width <= 0 || bounds.height <= 0) return emptyList()
 
-        // The pale blue-gray guide is the evidence of a clear lane.
-        // Dark maze strokes hide it. Never use dark pixels themselves as
-        // the obstacle signal.
         val pixels = IntArray(bounds.width * bounds.height)
-        bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
+        bitmap.getPixels(pixels, 0, bounds.width, bounds.top, bounds.width, bounds.height)
         val guide = BooleanArray(pixels.size)
         for (i in pixels.indices) {
             val color = pixels[i]
@@ -59,15 +70,17 @@ object TrackAnalyzer {
             return false
         }
 
-        return arrows.filter { arrow ->
+        return arrows.map { arrow ->
             val (dx, dy) = when (arrow.direction) {
                 Direction.UP -> 0f to -1f
                 Direction.RIGHT -> 1f to 0f
                 Direction.DOWN -> 0f to 1f
                 Direction.LEFT -> -1f to 0f
             }
-            val originX = arrow.x + dx * tipOffset - bounds.left
-            val originY = arrow.y + dy * tipOffset - bounds.top
+            val startScreenX = arrow.x + dx * tipOffset
+            val startScreenY = arrow.y + dy * tipOffset
+            val originX = startScreenX - bounds.left
+            val originY = startScreenY - bounds.top
             val baseX = originX.toInt()
             val baseY = originY.toInt()
             val maxDistance = when (arrow.direction) {
@@ -77,9 +90,6 @@ object TrackAnalyzer {
                 Direction.RIGHT -> bounds.width - 1f - originX
             }.coerceAtLeast(0f)
 
-            // The arrow shaft itself covers the guide near its center/tip.
-            // Find the actual guide lane just beyond the arrow, not at the
-            // arrow center where the guide is expected to be hidden.
             var bestOffset = 0
             var bestHits = -1
             for (offset in -laneSearch..laneSearch) {
@@ -97,31 +107,57 @@ object TrackAnalyzer {
                 }
             }
 
+            val laneX = baseX + if (dx == 0f) bestOffset else 0
+            val laneY = baseY + if (dy == 0f) bestOffset else 0
+            val uncertainEndX = bounds.left + laneX + dx * maxDistance
+            val uncertainEndY = bounds.top + laneY + dy * maxDistance
+
             if (bestHits < minimumEvidence) {
-                false // No confidently identified guide lane: do not click.
+                PathCheck(arrow, null, startScreenX, startScreenY, uncertainEndX, uncertainEndY)
             } else {
-                val laneX = baseX + if (dx == 0f) bestOffset else 0
-                val laneY = baseY + if (dy == 0f) bestOffset else 0
                 var distance = startOffset
                 var missingRun = 0f
-                var longestMissingRun = 0f
                 var guideSamples = 0
-                while (distance < maxDistance - 3f * scale) {
+                var blockedAt: Float? = null
+                while (distance < maxDistance - 3f * scale && blockedAt == null) {
                     val x = (laneX + dx * distance).toInt()
                     val y = (laneY + dy * distance).toInt()
                     if (hasGuide(x, y, dx, dy)) {
                         guideSamples++
                         missingRun = 0f
                     } else if (guideSamples > 0) {
+                        if (missingRun == 0f) {
+                            // Remember the beginning of this missing section.
+                            blockedAt = distance
+                        }
                         missingRun += step
-                        longestMissingRun = maxOf(longestMissingRun, missingRun)
+                        if (missingRun < maxAllowedGap) {
+                            blockedAt = null
+                        }
                     }
                     distance += step
                 }
-                guideSamples >= minimumEvidence && longestMissingRun < maxAllowedGap
+                val clear = guideSamples >= minimumEvidence && blockedAt == null
+                val endDistance = if (clear) maxDistance else (blockedAt ?: maxDistance)
+                PathCheck(
+                    arrow,
+                    if (guideSamples < minimumEvidence) null else clear,
+                    startScreenX,
+                    startScreenY,
+                    bounds.left + laneX + dx * endDistance,
+                    bounds.top + laneY + dy * endDistance
+                )
             }
         }
     }
+
+    fun findOpenArrows(
+        arrows: List<DetectedArrow>,
+        bitmap: Bitmap,
+        bounds: MazeBoardBounds
+    ): List<DetectedArrow> = analyzePaths(arrows, bitmap, bounds)
+        .filter { it.clear == true }
+        .map { it.arrow }
 
     // Retained for the on-screen diagnostic solver. Autoplay uses the
     // pixel-ray test above instead of center-to-center alignment guesses.
