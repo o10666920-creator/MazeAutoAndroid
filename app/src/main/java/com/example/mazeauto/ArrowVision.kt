@@ -36,10 +36,10 @@ class ArrowVision {
 
             val roi = rgba.submat(Rect(left, top, width, height))
             try {
-                // Normalize every detected maze crop to a fixed 4:5 canvas.
-                // This is an analysis-only transform; taps are mapped back to
-                // the original screen coordinates below.
-                Imgproc.resize(roi, crop, Size(840.0, 1050.0), 0.0, 0.0, Imgproc.INTER_AREA)
+                // Keep the original aspect ratio. Stretching the board to a
+                // fixed 4:5 canvas deforms arrowheads and makes orientations
+                // harder to distinguish on screens with different board ratios.
+                roi.copyTo(crop)
             } finally {
                 roi.release()
             }
@@ -56,15 +56,15 @@ class ArrowVision {
 
             val results = mutableListOf<DetectedArrow>()
 
-            // The reference game screenshot is 1160 px wide with an
-            // approximately 840 px maze board. MediaProjection may capture
-            // the same screen at a larger physical resolution (e.g. 1848 px),
-            // so scale the arrow template from the detected board width.
-            val boardScale = 1.0
+            // Scale templates uniformly from the detected board dimensions.
+            // The source crop remains un-stretched, preserving arrow geometry.
+            val boardScale = kotlin.math.sqrt(
+                (width.toDouble() / 840.0) * (height.toDouble() / 1050.0)
+            ).coerceIn(0.55, 2.8)
             val scales = doubleArrayOf(
-                boardScale * 0.88,
+                boardScale * 0.90,
                 boardScale,
-                boardScale * 1.12
+                boardScale * 1.10
             )
 
             for (direction in Direction.values()) {
@@ -89,14 +89,12 @@ class ArrowVision {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
-                            if (score < 0.76) break
+                            // Reject weak partial matches: maze corners and
+                            // crossings often resemble only part of an arrow.
+                            if (score < 0.82) break
 
-                            val normalizedX = match.maxLoc.x +
-                                template.cols() / 2.0
-                            val normalizedY = match.maxLoc.y +
-                                template.rows() / 2.0
-                            val x = normalizedX * width.toDouble() / 840.0
-                            val y = normalizedY * height.toDouble() / 1050.0
+                            val x = match.maxLoc.x + template.cols() / 2.0
+                            val y = match.maxLoc.y + template.rows() / 2.0
 
                             results.add(
                                 DetectedArrow(
@@ -109,7 +107,7 @@ class ArrowVision {
 
                             val cx = match.maxLoc.x.toInt()
                             val cy = match.maxLoc.y.toInt()
-                            val radius = 22
+                            val radius = (template.cols() * 0.62).toInt().coerceAtLeast(14)
 
                             val x1 = (cx - radius).coerceAtLeast(0)
                             val y1 = (cy - radius).coerceAtLeast(0)
@@ -134,7 +132,7 @@ class ArrowVision {
                 }
             }
 
-            return deduplicate(results)
+            return deduplicate(results, (18.0 * boardScale).coerceIn(14.0, 48.0))
 
         } finally {
             rgba.release()
@@ -232,21 +230,24 @@ class ArrowVision {
     }
 
     private fun deduplicate(
-        input: List<DetectedArrow>
+        input: List<DetectedArrow>,
+        sameDirectionRadius: Double
     ): List<DetectedArrow> {
         val output = mutableListOf<DetectedArrow>()
 
         for (arrow in input.sortedByDescending { it.confidence }) {
+            // Suppress only duplicate detections of the SAME orientation.
+            // The old direction-blind 32 px suppression could erase a real
+            // nearby arrow pointing another way.
             val duplicate = output.any {
-                hypot(
-                    (it.x - arrow.x).toDouble(),
-                    (it.y - arrow.y).toDouble()
-                ) < 32.0
+                it.direction == arrow.direction &&
+                    hypot(
+                        (it.x - arrow.x).toDouble(),
+                        (it.y - arrow.y).toDouble()
+                    ) < sameDirectionRadius
             }
 
-            if (!duplicate) {
-                output.add(arrow)
-            }
+            if (!duplicate) output.add(arrow)
         }
 
         return output.sortedWith(
