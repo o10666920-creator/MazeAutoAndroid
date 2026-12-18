@@ -90,19 +90,24 @@ object TrackAnalyzer {
                 Direction.RIGHT -> bounds.width - 1f - originX
             }.coerceAtLeast(0f)
 
+            // Select the guide lane immediately in front of this arrow.
+            // Do not choose the lane with the most pixels over the entire ray:
+            // that can jump to a neighboring parallel grid line and falsely
+            // classify this arrow as clear/blocked.
             var bestOffset = 0
-            var bestHits = -1
+            var bestLocalHits = -1
             for (offset in -laneSearch..laneSearch) {
-                var hits = 0
-                var distance = startOffset
-                while (distance < minOf(maxDistance, startOffset + 48f * scale)) {
+                var localHits = 0
+                var distance = 2f * scale
+                val localEnd = 14f * scale
+                while (distance <= localEnd) {
                     val x = (baseX + dx * distance + if (dx == 0f) offset else 0).toInt()
                     val y = (baseY + dy * distance + if (dy == 0f) offset else 0).toInt()
-                    if (hasGuide(x, y, dx, dy)) hits++
+                    if (hasGuide(x, y, dx, dy)) localHits++
                     distance += step
                 }
-                if (hits > bestHits) {
-                    bestHits = hits
+                if (localHits > bestLocalHits) {
+                    bestLocalHits = localHits
                     bestOffset = offset
                 }
             }
