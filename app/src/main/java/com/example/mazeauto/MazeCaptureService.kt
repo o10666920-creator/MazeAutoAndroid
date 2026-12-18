@@ -610,13 +610,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     for (check in pathChecks) {
-        pathPaint.color = when (check.clear) {
+        // Draw only decisive results. Unknown paths are intentionally omitted:
+        // no gray guide lines, no synthetic grid, and no visual implication
+        // that an unverified route is safe.
+        val overlayColor = when (check.clear) {
             true -> Color.rgb(30, 130, 245)
             false -> Color.rgb(245, 135, 25)
-            null -> Color.GRAY
+            null -> continue
         }
+        pathPaint.color = overlayColor
         canvas.drawLine(check.startX, check.startY, check.endX, check.endY, pathPaint)
-        markerPaint.color = pathPaint.color
+        markerPaint.color = overlayColor
         canvas.drawCircle(check.startX, check.startY, 10f, markerPaint)
     }
     for (arrow in arrows) {
