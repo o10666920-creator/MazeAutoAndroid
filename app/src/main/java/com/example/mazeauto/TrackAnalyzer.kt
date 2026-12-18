@@ -47,21 +47,24 @@ object TrackAnalyzer {
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
             val b = android.graphics.Color.blue(color)
+            // The only reference is the pale lavender grid produced by the
+            // game's # control. Do not synthesize or infer a second grid.
             guide[i] = r in 185..250 && g in 185..250 &&
                 b in 200..255 && b >= r + 3 && kotlin.math.abs(r - g) <= 22
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
         val tipOffset = 13.68f * scale
-        val startOffset = 20f * scale
-        val step = max(1f, 1.5f * scale)
-        val laneSearch = max(6, (14f * scale).toInt())
-        val sampleHalfWidth = max(1, (2f * scale).toInt())
-        val minimumEvidence = max(4, (5f * scale).toInt())
-        val maxAllowedGap = max(5f * scale, 7f)
+        val startOffset = 3f * scale
+        val step = max(1f, 1.25f * scale)
+        val halfWidth = max(2, (3f * scale).toInt())
+        val minEvidence = max(5, (7f * scale).toInt())
+        val maxGap = max(4f * scale, 6f)
 
-        fun hasGuide(x: Int, y: Int, dx: Float, dy: Float): Boolean {
-            for (offset in -sampleHalfWidth..sampleHalfWidth) {
+        fun gridAt(x: Int, y: Int, dx: Float, dy: Float): Boolean {
+            // Sample only across the thickness of the same grid line.
+            // Never slide sideways to a neighboring parallel grid line.
+            for (offset in -halfWidth..halfWidth) {
                 val sx = if (dx == 0f) x + offset else x
                 val sy = if (dy == 0f) y + offset else y
                 if (sx in 0 until bounds.width && sy in 0 until bounds.height &&
@@ -77,77 +80,69 @@ object TrackAnalyzer {
                 Direction.DOWN -> 0f to 1f
                 Direction.LEFT -> -1f to 0f
             }
-            val startScreenX = arrow.x + dx * tipOffset
-            val startScreenY = arrow.y + dy * tipOffset
-            val originX = startScreenX - bounds.left
-            val originY = startScreenY - bounds.top
-            val baseX = originX.toInt()
-            val baseY = originY.toInt()
+
+            val startX = arrow.x + dx * tipOffset
+            val startY = arrow.y + dy * tipOffset
+            val localX = startX - bounds.left
+            val localY = startY - bounds.top
+            val x0 = localX.toInt()
+            val y0 = localY.toInt()
             val maxDistance = when (arrow.direction) {
-                Direction.UP -> originY
-                Direction.DOWN -> bounds.height - 1f - originY
-                Direction.LEFT -> originX
-                Direction.RIGHT -> bounds.width - 1f - originX
+                Direction.UP -> localY
+                Direction.DOWN -> bounds.height - 1f - localY
+                Direction.LEFT -> localX
+                Direction.RIGHT -> bounds.width - 1f - localX
             }.coerceAtLeast(0f)
 
-            // Select the guide lane immediately in front of this arrow.
-            // Do not choose the lane with the most pixels over the entire ray:
-            // that can jump to a neighboring parallel grid line and falsely
-            // classify this arrow as clear/blocked.
-            var bestOffset = 0
-            var bestLocalHits = -1
-            for (offset in -laneSearch..laneSearch) {
-                var localHits = 0
-                var distance = 2f * scale
-                val localEnd = 14f * scale
-                while (distance <= localEnd) {
-                    val x = (baseX + dx * distance + if (dx == 0f) offset else 0).toInt()
-                    val y = (baseY + dy * distance + if (dy == 0f) offset else 0).toInt()
-                    if (hasGuide(x, y, dx, dy)) localHits++
-                    distance += step
-                }
-                if (localHits > bestLocalHits) {
-                    bestLocalHits = localHits
-                    bestOffset = offset
-                }
+            // Confirm the # grid line immediately in front of the arrow tip.
+            // If it is absent, the result is UNKNOWN rather than guessing.
+            var initialHits = 0
+            var d = startOffset
+            while (d <= startOffset + 12f * scale && d < maxDistance) {
+                val x = (x0 + dx * d).toInt()
+                val y = (y0 + dy * d).toInt()
+                if (gridAt(x, y, dx, dy)) initialHits++
+                d += step
             }
 
-            val laneX = baseX + if (dx == 0f) bestOffset else 0
-            val laneY = baseY + if (dy == 0f) bestOffset else 0
-            val uncertainEndX = bounds.left + laneX + dx * maxDistance
-            val uncertainEndY = bounds.top + laneY + dy * maxDistance
-
-            if (bestHits < minimumEvidence) {
-                PathCheck(arrow, null, startScreenX, startScreenY, uncertainEndX, uncertainEndY)
+            if (initialHits < minEvidence) {
+                PathCheck(arrow, null, startX, startY, startX, startY)
             } else {
-                var distance = startOffset
+                var seenGrid = 0
                 var missingRun = 0f
-                var missingStart: Float? = null
-                var guideSamples = 0
+                var gapStart: Float? = null
                 var blockedAt: Float? = null
-                while (distance < maxDistance - 3f * scale && blockedAt == null) {
-                    val x = (laneX + dx * distance).toInt()
-                    val y = (laneY + dy * distance).toInt()
-                    if (hasGuide(x, y, dx, dy)) {
-                        guideSamples++
+                d = startOffset
+                while (d < maxDistance && blockedAt == null) {
+                    val x = (x0 + dx * d).toInt()
+                    val y = (y0 + dy * d).toInt()
+                    if (gridAt(x, y, dx, dy)) {
+                        seenGrid++
                         missingRun = 0f
-                        missingStart = null
-                    } else if (guideSamples > 0) {
-                        if (missingStart == null) missingStart = distance
+                        gapStart = null
+                    } else if (seenGrid > 0) {
+                        if (gapStart == null) gapStart = d
                         missingRun += step
-                        if (missingRun >= maxAllowedGap) blockedAt = missingStart
+                        if (missingRun >= maxGap) blockedAt = gapStart
                     }
-                    distance += step
+                    d += step
                 }
-                val clear = guideSamples >= minimumEvidence && blockedAt == null
-                val endDistance = if (clear) maxDistance else (blockedAt ?: maxDistance)
+
+                val clear = seenGrid >= minEvidence && blockedAt == null &&
+                    d >= maxDistance
+                val result = when {
+                    blockedAt != null -> false
+                    clear -> true
+                    else -> null
+                }
+                val endDistance = blockedAt ?: maxDistance
                 PathCheck(
                     arrow,
-                    if (guideSamples < minimumEvidence) null else clear,
-                    startScreenX,
-                    startScreenY,
-                    bounds.left + laneX + dx * endDistance,
-                    bounds.top + laneY + dy * endDistance
+                    result,
+                    startX,
+                    startY,
+                    bounds.left + x0 + dx * endDistance,
+                    bounds.top + y0 + dy * endDistance
                 )
             }
         }
