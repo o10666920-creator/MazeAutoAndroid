@@ -254,8 +254,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val arrows = arrowVision.detect(bitmap, boardRect)
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
-            if (!debugImageSaved && arrows.isNotEmpty()) {
+            if (!debugImageSaved) {
+                updateNotification("분석 캡처 저장 시도 · 화살표 ${arrows.size}개 검출")
                 debugImageSaved = saveDebugImage(bitmap, arrows, pathChecks)
+                if (!debugImageSaved) {
+                    updateNotification("분석 캡처 저장 실패 · 다음 프레임에서 재시도")
+                }
             }
 
             val up = arrows.count { it.direction == Direction.UP }
@@ -586,6 +590,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     pathChecks: List<TrackAnalyzer.PathCheck>
 ): Boolean {
     val output = source.copy(Bitmap.Config.ARGB_8888, true)
+        ?: throw IllegalStateException("분석 이미지 메모리 복사 실패")
     val canvas = Canvas(output)
 
     val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
