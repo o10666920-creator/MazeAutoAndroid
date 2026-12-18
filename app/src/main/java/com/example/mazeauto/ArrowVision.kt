@@ -58,7 +58,7 @@ class ArrowVision {
 
             // Templates are defined for the 840 px working image.
             val boardScale = 1.0
-            val scales = doubleArrayOf(0.72, 0.86, 1.0, 1.14, 1.28)
+            val sizes = (9..22).toList()
 
             // The hint pill and # control overlap the board. If their
             // characteristic colors are present, mask only their covered
@@ -66,8 +66,8 @@ class ArrowVision {
             maskCoveredControls(bitmap, left, top, width, height, binary)
 
             for (direction in Direction.values()) {
-                for (scale in scales) {
-                    val template = createTemplate(direction, scale)
+                for (size in sizes) {
+                    val template = createTemplate(direction, size.toDouble() / 16.0)
                     val result = Mat()
 
                     try {
@@ -89,7 +89,7 @@ class ArrowVision {
 
                             // Pass 1 is deliberately permissive to avoid
                             // losing real arrows. Pass 2 validates arrow shape.
-                            if (score < 0.72) break
+                            if (score < 0.58) break
 
                             val x = match.maxLoc.x + template.cols() / 2.0
                             val y = match.maxLoc.y + template.rows() / 2.0
@@ -134,7 +134,7 @@ class ArrowVision {
                 }
             }
 
-            return deduplicate(results, 20.0)
+            return deduplicate(results, 12.0)
 
         } finally {
             rgba.release()
@@ -173,7 +173,9 @@ class ArrowVision {
         if (expected == 0 || actual == 0) return false
         val recall = matched.toDouble() / expected
         val precision = matched.toDouble() / actual
-        return recall >= 0.62 && precision >= 0.42
+        // The connected shaft leaks into the template box at the triangle base;
+        // strict precision discarded real heads. Favor recall, then deduplicate.
+        return recall >= 0.48 && precision >= 0.22
     }
 
     private fun maskCoveredControls(
@@ -210,16 +212,20 @@ class ArrowVision {
             }
             if (hits < 18) return
 
-            val x1 = ((screenLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y1 = ((screenTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            val x2 = ((screenRight - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y2 = ((screenBottom - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            if (x2 > x1 && y2 > y1) {
-                val region = binary.submat(y1, y2, x1, x2)
-                try {
-                    region.setTo(Scalar(0.0))
-                } finally {
-                    region.release()
+            // Remove only colored control pixels, never the whole rectangular
+            // footprint: real arrowheads can lie behind or beside those controls.
+            val workScale = width.toDouble() / 840.0
+            for (sy in screenTop until screenBottom) {
+                val by = ((sy - top) / workScale).toInt().coerceIn(0, binary.rows() - 1)
+                for (sx in screenLeft until screenRight) {
+                    val c = bitmap.getPixel(sx, sy)
+                    val r = android.graphics.Color.red(c)
+                    val g = android.graphics.Color.green(c)
+                    val bl = android.graphics.Color.blue(c)
+                    if (colorTest(r, g, bl)) {
+                        val bx = ((sx - left) / workScale).toInt().coerceIn(0, binary.cols() - 1)
+                        binary.put(by, bx, 0.0)
+                    }
                 }
             }
         }
