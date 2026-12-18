@@ -608,6 +608,20 @@ updateNotification("화면 캡처가 시작되었습니다.")
         style = Paint.Style.STROKE
         strokeWidth = 5f
     }
+    // The orange overlay is the arrowhead itself, not a synthetic grid or
+    // a guessed route line. Mark every detected triangular head so the saved
+    // capture makes the vision result directly auditable.
+    val headPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 145, 0)
+        style = Paint.Style.FILL
+    }
+    val headOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(190, 85, 0)
+        style = Paint.Style.STROKE
+        strokeWidth = 2.5f
+    }
+    val boardWidth = MazeFramePipeline.lastBoardBounds?.width ?: 840
+    val headSize = (boardWidth / 840f * 16f).coerceIn(10f, 22f)
 
     for (check in pathChecks) {
         // Draw only decisive results. Unknown paths are intentionally omitted:
@@ -624,6 +638,37 @@ updateNotification("화면 캡처가 시작되었습니다.")
         canvas.drawCircle(check.startX, check.startY, 10f, markerPaint)
     }
     for (arrow in arrows) {
+        val half = headSize * 0.62f
+        val tip = headSize * 0.78f
+        val triangle = android.graphics.Path()
+        when (arrow.direction) {
+            Direction.RIGHT -> {
+                triangle.moveTo(arrow.x + tip, arrow.y)
+                triangle.lineTo(arrow.x - half, arrow.y - half)
+                triangle.lineTo(arrow.x - half, arrow.y + half)
+            }
+            Direction.LEFT -> {
+                triangle.moveTo(arrow.x - tip, arrow.y)
+                triangle.lineTo(arrow.x + half, arrow.y - half)
+                triangle.lineTo(arrow.x + half, arrow.y + half)
+            }
+            Direction.UP -> {
+                triangle.moveTo(arrow.x, arrow.y - tip)
+                triangle.lineTo(arrow.x - half, arrow.y + half)
+                triangle.lineTo(arrow.x + half, arrow.y + half)
+            }
+            Direction.DOWN -> {
+                triangle.moveTo(arrow.x, arrow.y + tip)
+                triangle.lineTo(arrow.x - half, arrow.y - half)
+                triangle.lineTo(arrow.x + half, arrow.y - half)
+            }
+        }
+        triangle.close()
+        canvas.drawPath(triangle, headPaint)
+        canvas.drawPath(triangle, headOutlinePaint)
+
+        // Keep the red circle/text as a diagnostic label, but make the
+        // detected triangular arrowhead unmistakably orange.
         arrowPaint.color = Color.RED
         canvas.drawCircle(arrow.x, arrow.y, 15f, arrowPaint)
         arrowPaint.style = Paint.Style.FILL
