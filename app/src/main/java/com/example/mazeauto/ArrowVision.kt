@@ -246,7 +246,6 @@ class ArrowVision {
         val center = size / 2.0
         val inset = (size * 0.12).coerceAtLeast(1.0)
         val base = size - inset - 1.0
-        val half = size * 0.38
 
         val tipPoint: Point
         val baseA: Point
@@ -254,24 +253,24 @@ class ArrowVision {
 
         when (direction) {
             Direction.RIGHT -> {
-                tipPoint = Point(inset, center)
-                baseA = Point(base, inset)
-                baseB = Point(base, size - inset - 1.0)
-            }
-            Direction.LEFT -> {
                 tipPoint = Point(size - inset - 1.0, center)
                 baseA = Point(inset, inset)
                 baseB = Point(inset, size - inset - 1.0)
             }
-            Direction.DOWN -> {
-                tipPoint = Point(center, inset)
-                baseA = Point(inset, base)
-                baseB = Point(size - inset - 1.0, base)
+            Direction.LEFT -> {
+                tipPoint = Point(inset, center)
+                baseA = Point(base, inset)
+                baseB = Point(base, size - inset - 1.0)
             }
-            Direction.UP -> {
+            Direction.DOWN -> {
                 tipPoint = Point(center, size - inset - 1.0)
                 baseA = Point(inset, inset)
                 baseB = Point(size - inset - 1.0, inset)
+            }
+            Direction.UP -> {
+                tipPoint = Point(center, inset)
+                baseA = Point(inset, base)
+                baseB = Point(size - inset - 1.0, base)
             }
         }
 
