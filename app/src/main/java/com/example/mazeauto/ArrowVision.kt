@@ -58,7 +58,7 @@ class ArrowVision {
 
             // Templates are defined for the 840 px working image.
             val boardScale = 1.0
-            val scales = doubleArrayOf(0.88, 1.0, 1.12)
+            val scales = doubleArrayOf(0.72, 0.86, 1.0, 1.14, 1.28)
 
             // The hint pill and # control overlap the board. If their
             // characteristic colors are present, mask only their covered
@@ -109,7 +109,7 @@ class ArrowVision {
 
                             val cx = match.maxLoc.x.toInt()
                             val cy = match.maxLoc.y.toInt()
-                            val radius = (template.cols() * 0.62).toInt().coerceAtLeast(14)
+                            val radius = (template.cols() * 0.72).toInt().coerceAtLeast(10)
 
                             val x1 = (cx - radius).coerceAtLeast(0)
                             val y1 = (cy - radius).coerceAtLeast(0)
@@ -173,7 +173,7 @@ class ArrowVision {
         if (expected == 0 || actual == 0) return false
         val recall = matched.toDouble() / expected
         val precision = matched.toDouble() / actual
-        return recall >= 0.56 && precision >= 0.34
+        return recall >= 0.62 && precision >= 0.42
     }
 
     private fun maskCoveredControls(
@@ -239,86 +239,49 @@ class ArrowVision {
         direction: Direction,
         scale: Double
     ): Mat {
-        val size = (36 * scale).toInt().coerceAtLeast(25)
+        // Triangle-only template: deliberately do not draw or score the shaft.
+        // At the 840px working width, real arrowheads are small, so scan a
+        // wider set of sizes rather than forcing one large arrow template.
+        val size = (16 * scale).toInt().coerceAtLeast(10)
         val center = size / 2.0
-
-        val template = Mat.zeros(
-            size,
-            size,
-            CvType.CV_8UC1
-        )
-
-        val tip = size * 0.88
-        val base = size * 0.55
-        val half = size * 0.22
-        val shaftStart = size * 0.12
-        val thickness = (size * 0.12).toInt().coerceAtLeast(2)
+        val inset = (size * 0.12).coerceAtLeast(1.0)
+        val base = size - inset - 1.0
+        val half = size * 0.38
 
         val tipPoint: Point
         val baseA: Point
         val baseB: Point
-        val shaftA: Point
-        val shaftB: Point
 
         when (direction) {
             Direction.RIGHT -> {
-                tipPoint = Point(tip, center)
-                baseA = Point(base, center - half)
-                baseB = Point(base, center + half)
-                shaftA = Point(shaftStart, center)
-                shaftB = Point(base + 1, center)
+                tipPoint = Point(inset, center)
+                baseA = Point(base, inset)
+                baseB = Point(base, size - inset - 1.0)
             }
-
             Direction.LEFT -> {
-                tipPoint = Point(size - tip, center)
-                baseA = Point(size - base, center - half)
-                baseB = Point(size - base, center + half)
-                shaftA = Point(size - shaftStart, center)
-                shaftB = Point(size - base - 1, center)
+                tipPoint = Point(size - inset - 1.0, center)
+                baseA = Point(inset, inset)
+                baseB = Point(inset, size - inset - 1.0)
             }
-
             Direction.DOWN -> {
-                tipPoint = Point(center, tip)
-                baseA = Point(center - half, base)
-                baseB = Point(center + half, base)
-                shaftA = Point(center, shaftStart)
-                shaftB = Point(center, base + 1)
+                tipPoint = Point(center, inset)
+                baseA = Point(inset, base)
+                baseB = Point(size - inset - 1.0, base)
             }
-
             Direction.UP -> {
-                tipPoint = Point(center, size - tip)
-                baseA = Point(center - half, size - base)
-                baseB = Point(center + half, size - base)
-                shaftA = Point(center, size - shaftStart)
-                shaftB = Point(center, size - base - 1)
+                tipPoint = Point(center, size - inset - 1.0)
+                baseA = Point(inset, inset)
+                baseB = Point(size - inset - 1.0, inset)
             }
         }
 
-        val polygon = MatOfPoint(
-            tipPoint,
-            baseA,
-            baseB
-        )
-
+        val template = Mat.zeros(size, size, CvType.CV_8UC1)
+        val polygon = MatOfPoint(tipPoint, baseA, baseB)
         try {
-            Imgproc.line(
-                template,
-                shaftA,
-                shaftB,
-                Scalar(255.0),
-                thickness,
-                Imgproc.LINE_8
-            )
-
-            Imgproc.fillConvexPoly(
-                template,
-                polygon,
-                Scalar(255.0)
-            )
+            Imgproc.fillConvexPoly(template, polygon, Scalar(255.0), Imgproc.LINE_AA)
         } finally {
             polygon.release()
         }
-
         return template
     }
 
