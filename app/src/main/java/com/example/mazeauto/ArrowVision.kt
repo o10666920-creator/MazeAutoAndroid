@@ -184,52 +184,54 @@ class ArrowVision {
         height: Int,
         binary: Mat
     ) {
-        val hintLeft = left + (width * 0.80f).toInt()
-        val hintTop = top
-        val hintWidth = (width * 0.20f).toInt()
-        val hintHeight = (height * 0.16f).toInt()
-        var hintBlue = 0
-        for (y in hintTop until (hintTop + hintHeight).coerceAtMost(bitmap.height) step 3) {
-            for (x in hintLeft until (hintLeft + hintWidth).coerceAtMost(bitmap.width) step 3) {
-                val c = bitmap.getPixel(x, y)
-                val r = android.graphics.Color.red(c)
-                val g = android.graphics.Color.green(c)
-                val b = android.graphics.Color.blue(c)
-                if (b > 185 && b > r * 1.35 && b > g * 1.12 && r < 155 && g < 190) hintBlue++
+        // Mask only the small on-screen control footprints. The previous
+        // 20%-wide / 16%-high and 16%-wide / 18%-high rectangles removed
+        // genuine arrows underneath large portions of the board corners.
+        fun maskNormalizedRect(
+            xFraction: Float,
+            yFraction: Float,
+            widthFraction: Float,
+            heightFraction: Float,
+            colorTest: (Int, Int, Int) -> Boolean
+        ) {
+            val screenLeft = (left + width * xFraction).toInt().coerceIn(left, left + width)
+            val screenTop = (top + height * yFraction).toInt().coerceIn(top, top + height)
+            val screenRight = (screenLeft + width * widthFraction).toInt().coerceIn(screenLeft, left + width)
+            val screenBottom = (screenTop + height * heightFraction).toInt().coerceIn(screenTop, top + height)
+            var hits = 0
+            for (sy in screenTop until screenBottom step 2) {
+                for (sx in screenLeft until screenRight step 2) {
+                    val c = bitmap.getPixel(sx, sy)
+                    val r = android.graphics.Color.red(c)
+                    val g = android.graphics.Color.green(c)
+                    val b = android.graphics.Color.blue(c)
+                    if (colorTest(r, g, b)) hits++
+                }
             }
-        }
-        if (hintBlue > 35) {
-            val x1 = ((hintLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y1 = ((hintTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            val x2 = ((hintLeft + hintWidth - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y2 = ((hintTop + hintHeight - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            if (hits < 18) return
+
+            val x1 = ((screenLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y1 = ((screenTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
+            val x2 = ((screenRight - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
+            val y2 = ((screenBottom - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
             if (x2 > x1 && y2 > y1) {
                 val region = binary.submat(y1, y2, x1, x2)
-                region.setTo(Scalar(0.0))
-                region.release()
+                try {
+                    region.setTo(Scalar(0.0))
+                } finally {
+                    region.release()
+                }
             }
         }
 
-        val hashLeft = left + (width * 0.84f).toInt()
-        val hashTop = top + (height * 0.82f).toInt()
-        val hashWidth = (width * 0.16f).toInt()
-        val hashHeight = (height * 0.18f).toInt()
-        var hashBg = 0
-        for (y in hashTop until (hashTop + hashHeight).coerceAtMost(bitmap.height) step 3) {
-            for (x in hashLeft until (hashLeft + hashWidth).coerceAtMost(bitmap.width) step 3) {
-                val c = bitmap.getPixel(x, y)
-                val r = android.graphics.Color.red(c)
-                val g = android.graphics.Color.green(c)
-                val b = android.graphics.Color.blue(c)
-                if (r in 175..245 && g in 175..245 && b > r + 8 && b > g + 2) hashBg++
-            }
+        // Blue hint pill: confined to the upper-right edge of the board.
+        maskNormalizedRect(0.86f, 0.10f, 0.14f, 0.10f) { r, g, b ->
+            b > 185 && b > r * 1.30 && b > g * 1.08 && r < 175 && g < 205
         }
-        if (hashBg > 35) {
-            val x1 = ((hashLeft - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y1 = ((hashTop - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            val x2 = ((hashLeft + hashWidth - left) * 840.0 / width).toInt().coerceIn(0, binary.cols())
-            val y2 = ((hashTop + hashHeight - top) * 840.0 / width).toInt().coerceIn(0, binary.rows())
-            if (x2 > x1 && y2 > y1) binary.submat(y1, y2, x1, x2).setTo(Scalar(0.0))
+
+        // Lavender # control: confined to the lower-right corner.
+        maskNormalizedRect(0.88f, 0.88f, 0.12f, 0.12f) { r, g, b ->
+            r in 165..245 && g in 165..245 && b > r + 7 && b > g + 2
         }
     }
 
