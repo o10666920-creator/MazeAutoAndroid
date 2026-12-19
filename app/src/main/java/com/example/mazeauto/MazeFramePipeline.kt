@@ -1,4 +1,3 @@
-
 package com.example.mazeauto
 
 import android.graphics.Bitmap
@@ -6,135 +5,151 @@ import android.graphics.Color
 import android.media.Image
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.max
 
 data class MazeBoardBounds(
-    val left: Int,
-    val top: Int,
-    val right: Int,
-    val bottom: Int
+    val left: Int, val top: Int, val right: Int, val bottom: Int
 ) {
     val width: Int get() = right - left
     val height: Int get() = bottom - top
 }
 
 object MazeFramePipeline {
-
     private val frameCount = AtomicLong(0)
     private val frameLock = Any()
 
-    @Volatile
-    var lastFrameTimestamp: Long = 0
+    @Volatile var lastFrameTimestamp: Long = 0
         private set
-
-    @Volatile
-    var lastFrameWidth: Int = 0
+    @Volatile var lastFrameWidth: Int = 0
         private set
-
-    @Volatile
-    var lastFrameHeight: Int = 0
+    @Volatile var lastFrameHeight: Int = 0
         private set
-
-    @Volatile
-    var lastBoardBounds: MazeBoardBounds? = null
+    @Volatile var lastBoardBounds: MazeBoardBounds? = null
         private set
 
     private var latestPixels: IntArray? = null
+    private var candidateBounds: MazeBoardBounds? = null
+    private var candidateStableFrames = 0
 
     fun onFrame(image: Image) {
         val width = image.width
         val height = image.height
         val plane = image.planes.firstOrNull() ?: return
-
         val buffer: ByteBuffer = plane.buffer
         val rowStride = plane.rowStride
         val pixelStride = plane.pixelStride
-
         if (pixelStride < 4) return
 
         val pixels = IntArray(width * height)
         val base = buffer.position()
-
         for (y in 0 until height) {
             for (x in 0 until width) {
                 val offset = base + y * rowStride + x * pixelStride
                 if (offset + 3 >= buffer.limit()) continue
-
                 val r = buffer.get(offset).toInt() and 0xFF
                 val g = buffer.get(offset + 1).toInt() and 0xFF
                 val b = buffer.get(offset + 2).toInt() and 0xFF
                 val a = buffer.get(offset + 3).toInt() and 0xFF
-
                 pixels[y * width + x] =
                     (a shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
 
-        val bounds = detectBoardBounds(pixels, width, height)
-
+        val detected = detectBoardBounds(pixels, width, height)
         synchronized(frameLock) {
             latestPixels = pixels
             lastFrameWidth = width
             lastFrameHeight = height
             lastFrameTimestamp = System.currentTimeMillis()
-            lastBoardBounds = bounds
+            if (lastBoardBounds == null && detected != null) {
+                val previous = candidateBounds
+                if (previous != null && isSimilar(previous, detected, width, height)) {
+                    candidateStableFrames++
+                } else {
+                    candidateBounds = detected
+                    candidateStableFrames = 1
+                }
+                if (candidateStableFrames >= 3) lastBoardBounds = candidateBounds
+            }
         }
-
         frameCount.incrementAndGet()
     }
 
-    private fun detectBoardBounds(
-        pixels: IntArray,
-        width: Int,
-        height: Int
-    ): MazeBoardBounds? {
+    /** Reacquire after zoom; three consistent frames are required to relock. */
+    fun resetBoardBounds() {
+        synchronized(frameLock) {
+            lastBoardBounds = null
+            candidateBounds = null
+            candidateStableFrames = 0
+        }
+    }
+
+    private fun isSimilar(a: MazeBoardBounds, b: MazeBoardBounds, width: Int, height: Int): Boolean {
+        val xTolerance = max(18, width * 0.07f).toInt()
+        val yTolerance = max(18, height * 0.07f).toInt()
+        return abs(a.left - b.left) <= xTolerance &&
+            abs(a.right - b.right) <= xTolerance &&
+            abs(a.top - b.top) <= yTolerance &&
+            abs(a.bottom - b.bottom) <= yTolerance
+    }
+
+    private fun detectBoardBounds(pixels: IntArray, width: Int, height: Int): MazeBoardBounds? {
         val columnCounts = IntArray(width)
         val rowCounts = IntArray(height)
+        var darkSamples = 0
 
-        for (y in 0 until height step 2) {
-            for (x in 0 until width step 2) {
-                val color = pixels[y * width + x]
+        // Ignore header, screen-edge overlays, recorder handle and bottom UI.
+        val minX = (width * 0.04f).toInt()
+        val maxX = (width * 0.97f).toInt()
+        val minY = (height * 0.18f).toInt()
+        val maxY = (height * 0.985f).toInt()
 
-                val r = Color.red(color)
-                val g = Color.green(color)
-                val b = Color.blue(color)
-
-                if (r < 65 && g < 65 && b < 100) {
-                    columnCounts[x] += 1
-                    rowCounts[y] += 1
+        for (y in minY until maxY step 2) {
+            val rowOffset = y * width
+            for (x in minX until maxX step 2) {
+                val color = pixels[rowOffset + x]
+                if (Color.red(color) < 65 && Color.green(color) < 65 && Color.blue(color) < 100) {
+                    columnCounts[x]++
+                    rowCounts[y]++
+                    darkSamples++
                 }
             }
         }
 
-        // UI icons and short lines are excluded by requiring
-        // long, continuous maze-line activity in each axis.
-        val columnThreshold = height * 0.075 / 2.0
-        val rowThreshold = width * 0.075 / 2.0
+        // Loading text and isolated controls do not contain enough maze ink.
+        if (darkSamples < 1500) return null
 
-        val activeColumns = columnCounts.indices.filter {
-            columnCounts[it] >= columnThreshold
+        // Smaller levels can occupy less than 45% of the phone screen.
+        val columnThreshold = max(4, (height * 0.012f / 2f).toInt())
+        val rowThreshold = max(4, (width * 0.012f / 2f).toInt())
+        var left = maxX
+        var right = minX
+        var top = maxY
+        var bottom = minY
+
+        for (x in minX until maxX step 2) {
+            if (columnCounts[x] >= columnThreshold) {
+                left = minOf(left, x)
+                right = maxOf(right, x)
+            }
+        }
+        for (y in minY until maxY step 2) {
+            if (rowCounts[y] >= rowThreshold) {
+                top = minOf(top, y)
+                bottom = maxOf(bottom, y)
+            }
         }
 
-        val activeRows = rowCounts.indices.filter {
-            rowCounts[it] >= rowThreshold
-        }
-
-        if (activeColumns.isEmpty() || activeRows.isEmpty()) return null
-
-        val minX = activeColumns.first()
-        val maxX = activeColumns.last()
-        val minY = activeRows.first()
-        val maxY = activeRows.last()
-
-        if (maxX - minX < width * 0.45) return null
-        if (maxY - minY < height * 0.45) return null
+        if (right <= left || bottom <= top) return null
+        if (right - left < width * 0.28f || bottom - top < height * 0.28f) return null
 
         val margin = 4
-
         return MazeBoardBounds(
-            (minX - margin).coerceAtLeast(0),
-            (minY - margin).coerceAtLeast(0),
-            (maxX + margin).coerceAtMost(width - 1),
-            (maxY + margin).coerceAtMost(height - 1)
+            (left - margin).coerceAtLeast(0),
+            (top - margin).coerceAtLeast(0),
+            (right + margin).coerceAtMost(width - 1),
+            (bottom + margin).coerceAtMost(height - 1)
         )
     }
 
@@ -142,13 +157,7 @@ object MazeFramePipeline {
         synchronized(frameLock) {
             val pixels = latestPixels ?: return null
             if (lastFrameWidth <= 0 || lastFrameHeight <= 0) return null
-
-            return Bitmap.createBitmap(
-                pixels,
-                lastFrameWidth,
-                lastFrameHeight,
-                Bitmap.Config.ARGB_8888
-            )
+            return Bitmap.createBitmap(pixels, lastFrameWidth, lastFrameHeight, Bitmap.Config.ARGB_8888)
         }
     }
 
