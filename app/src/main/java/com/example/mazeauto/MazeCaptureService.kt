@@ -187,7 +187,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
                     val now = System.currentTimeMillis()
                     if (gridActivationInProgress ||
-                        (autoPlayEnabled && now - lastAnalysisAt >= 90L) ||
+                        (autoPlayEnabled && now - lastAnalysisAt >= 3L) ||
                         (!autoPlayEnabled && count == 1L) ||
                         (!autoPlayEnabled && count % 30L == 0L)) {
                         lastAnalysisAt = now
