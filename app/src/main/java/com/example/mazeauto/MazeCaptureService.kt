@@ -157,6 +157,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun startCapture() {
+        MazeFramePipeline.resetBoardBounds()
         val metrics = DisplayMetrics()
 
         @Suppress("DEPRECATION")
