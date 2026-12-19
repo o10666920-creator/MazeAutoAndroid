@@ -301,7 +301,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 "직선 경로 방해 관계: ${dependencies.size}개\n" +
                 "계산 순서(검증 필요): $orderText\n" +
                 "계산 막힘: $stuckText\n" +
-                autoPlayStatus
+                "격자 변화: 사라진 선 픽셀 $disappearedGridPixels\n" +
+                "자동 화살촉 클릭: 꺼짐"
 
             updateNotification(message)
 
