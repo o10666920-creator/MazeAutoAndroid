@@ -41,36 +41,35 @@ object TrackAnalyzer {
 
         val pixels = IntArray(bounds.width * bounds.height)
         bitmap.getPixels(pixels, 0, bounds.width, bounds.left, bounds.top, bounds.width, bounds.height)
-        val guide = BooleanArray(pixels.size)
+
+        // The game grid is only a visual guide. It is not the obstacle map.
+        // A dark maze stroke in front of an arrowhead is the actual blocker.
+        val darkInk = BooleanArray(pixels.size)
         for (i in pixels.indices) {
             val color = pixels[i]
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
             val b = android.graphics.Color.blue(color)
-            // The only reference is the pale lavender grid produced by the
-            // game's # control. Do not synthesize or infer a second grid.
-            guide[i] = r in 185..250 && g in 185..250 &&
-                b in 200..255 && b >= r + 3 && kotlin.math.abs(r - g) <= 22
+            darkInk[i] = r < 75 && g < 75 && b < 110
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
-        val tipOffset = 13.68f * scale
-        val startOffset = 3f * scale
-        val step = max(1f, 1.25f * scale)
+        // DetectedArrow coordinates are the center of the triangular head.
+        // Begin just beyond its tip, then scan the straight exit lane to edge.
+        val tipOffset = 13.5f * scale
+        val step = max(1f, 1.5f * scale)
         val halfWidth = max(2, (3f * scale).toInt())
-        val minEvidence = max(5, (7f * scale).toInt())
-        val maxGap = max(4f * scale, 6f)
+        val blockerSamples = max(2, halfWidth)
 
-        fun gridAt(x: Int, y: Int, dx: Float, dy: Float): Boolean {
-            // Sample only across the thickness of the same grid line.
-            // Never slide sideways to a neighboring parallel grid line.
+        fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean {
+            var hits = 0
             for (offset in -halfWidth..halfWidth) {
                 val sx = if (dx == 0f) x + offset else x
                 val sy = if (dy == 0f) y + offset else y
                 if (sx in 0 until bounds.width && sy in 0 until bounds.height &&
-                    guide[sy * bounds.width + sx]) return true
+                    darkInk[sy * bounds.width + sx]) hits++
             }
-            return false
+            return hits >= blockerSamples
         }
 
         return arrows.map { arrow ->
@@ -85,8 +84,6 @@ object TrackAnalyzer {
             val startY = arrow.y + dy * tipOffset
             val localX = startX - bounds.left
             val localY = startY - bounds.top
-            val x0 = localX.toInt()
-            val y0 = localY.toInt()
             val maxDistance = when (arrow.direction) {
                 Direction.UP -> localY
                 Direction.DOWN -> bounds.height - 1f - localY
@@ -94,57 +91,24 @@ object TrackAnalyzer {
                 Direction.RIGHT -> bounds.width - 1f - localX
             }.coerceAtLeast(0f)
 
-            // Confirm the # grid line immediately in front of the arrow tip.
-            // If it is absent, the result is UNKNOWN rather than guessing.
-            var initialHits = 0
-            var d = startOffset
-            while (d <= startOffset + 12f * scale && d < maxDistance) {
-                val x = (x0 + dx * d).toInt()
-                val y = (y0 + dy * d).toInt()
-                if (gridAt(x, y, dx, dy)) initialHits++
+            var blockedAt: Float? = null
+            var d = 2f * scale
+            while (d < maxDistance && blockedAt == null) {
+                val x = (localX + dx * d).toInt()
+                val y = (localY + dy * d).toInt()
+                if (hasDarkStroke(x, y, dx, dy)) blockedAt = d
                 d += step
             }
 
-            if (initialHits < minEvidence) {
-                PathCheck(arrow, null, startX, startY, startX, startY)
-            } else {
-                var seenGrid = 0
-                var missingRun = 0f
-                var gapStart: Float? = null
-                var blockedAt: Float? = null
-                d = startOffset
-                while (d < maxDistance && blockedAt == null) {
-                    val x = (x0 + dx * d).toInt()
-                    val y = (y0 + dy * d).toInt()
-                    if (gridAt(x, y, dx, dy)) {
-                        seenGrid++
-                        missingRun = 0f
-                        gapStart = null
-                    } else if (seenGrid > 0) {
-                        if (gapStart == null) gapStart = d
-                        missingRun += step
-                        if (missingRun >= maxGap) blockedAt = gapStart
-                    }
-                    d += step
-                }
-
-                val clear = seenGrid >= minEvidence && blockedAt == null &&
-                    d >= maxDistance
-                val result = when {
-                    blockedAt != null -> false
-                    clear -> true
-                    else -> null
-                }
-                val endDistance = blockedAt ?: maxDistance
-                PathCheck(
-                    arrow,
-                    result,
-                    startX,
-                    startY,
-                    bounds.left + x0 + dx * endDistance,
-                    bounds.top + y0 + dy * endDistance
-                )
-            }
+            val endDistance = blockedAt ?: maxDistance
+            PathCheck(
+                arrow = arrow,
+                clear = blockedAt == null,
+                startX = startX,
+                startY = startY,
+                endX = bounds.left + localX + dx * endDistance,
+                endY = bounds.top + localY + dy * endDistance
+            )
         }
     }
 
