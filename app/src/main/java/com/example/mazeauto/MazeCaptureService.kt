@@ -79,6 +79,9 @@ class MazeCaptureService : Service() {
     private var initialArrowCount = 0
     private var currentArrowCount = 0
     private var removedArrowCount = 0
+    // Reuse initial full-board arrow detection throughout this stage.
+    private var cachedArrows: List<DetectedArrow>? = null
+    private var cachedDependencies: List<ArrowDependency> = emptyList()
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -113,6 +116,8 @@ class MazeCaptureService : Service() {
             initialArrowCount = 0
             currentArrowCount = 0
             removedArrowCount = 0
+            cachedArrows = null
+            cachedDependencies = emptyList()
             stageStartedAt = 0L
             lastAnalysisDurationMs = 0L
             analysisRetryCount = 0
@@ -319,10 +324,24 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         gridRebuildPending = false
                         gridMissingFrames = 0
                         gridRebuildTapSent = false
-                        stableFrames = 0
-                        previousStableArrows = emptyList()
+                        val removed = pendingTap
+                        if (removed != null) {
+                            cachedArrows = (cachedArrows ?: emptyList()).filterNot {
+                                it.direction == removed.direction &&
+                                    kotlin.math.hypot(
+                                        (it.x - removed.x).toDouble(),
+                                        (it.y - removed.y).toDouble()
+                                    ) <= 24.0
+                            }
+                            removedArrowCount++
+                            currentArrowCount = cachedArrows?.size ?: 0
+                        }
+                        pendingTap = null
+                        pendingWaitFrames = 0
+                        stableFrames = 2
+                        previousStableArrows = cachedArrows ?: emptyList()
                         previousDarkMask = null
-                        autoPlayStatus = "격자 재생성 확인 · 화살표 분석 재개"
+                        autoPlayStatus = "격자 재생성 확인 · 저장된 화살표 좌표 재사용"
                         updateNotification(autoPlayStatus)
                     }
                     return
@@ -359,9 +378,27 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
             currentAnalysisStartedAt = System.currentTimeMillis()
             val analysisStartedAt = currentAnalysisStartedAt
-            val arrows = arrowVision.detect(bitmap, boardRect)
+
+            // Run OpenCV full-board arrow detection once. Reuse coordinates
+            // after each removal; only validate paths against the current grid.
+            val cached = cachedArrows
+            val arrows: List<DetectedArrow>
+            val dependencies: List<ArrowDependency>
+            if (cached == null) {
+                arrows = arrowVision.detect(bitmap, boardRect)
+                cachedArrows = arrows
+                dependencies = TrackAnalyzer.findDependencies(
+                    arrows.mapIndexed { index, arrow ->
+                        ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                    }, bounds.width, bounds.height
+                )
+                cachedDependencies = dependencies
+                if (initialArrowCount == 0 && arrows.isNotEmpty()) initialArrowCount = arrows.size
+            } else {
+                arrows = cached
+                dependencies = cachedDependencies
+            }
             currentArrowCount = arrows.size
-            if (initialArrowCount == 0 && arrows.isNotEmpty()) initialArrowCount = arrows.size
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
             // Full-resolution PNG export is intentionally excluded from the
@@ -372,15 +409,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val down = arrows.count { it.direction == Direction.DOWN }
             val left = arrows.count { it.direction == Direction.LEFT }
 
-            // 분석 전용: 아직 자동 터치/제거는 실행하지 않습니다.
             val nodes = arrows.mapIndexed { index, arrow ->
                 ArrowNode(index, arrow.x, arrow.y, arrow.direction)
             }
-            val dependencies = TrackAnalyzer.findDependencies(
-                nodes,
-                bounds.width,
-                bounds.height
-            )
             val solution = MazeSolver.solve(nodes, dependencies)
 
             lastAnalysisDurationMs = System.currentTimeMillis() - analysisStartedAt
@@ -766,7 +797,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 autoPlayStatus = "자동 클릭 안전 중단 · 터치 동작 실패"
                 updateNotification(autoPlayStatus)
             } else {
-                autoPlayStatus = "화살표 터치 완료 · 분석부터 클릭까지 ${elapsedMs}ms · 제거 여부 확인 중"
+                // Wait for the game's grid-disappear/rebuild transition as
+                // the removal signal; do not run another full-board detector.
+                gridRebuildPending = true
+                gridMissingFrames = 0
+                gridRebuildTapSent = false
+                autoPlayStatus = "화살표 터치 완료 · 격자 변화로 제거 확인 대기"
                 updateNotification(autoPlayStatus)
             }
         }
