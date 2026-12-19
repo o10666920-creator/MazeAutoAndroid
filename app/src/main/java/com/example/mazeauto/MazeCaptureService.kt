@@ -271,20 +271,29 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
 
             if (gridRebuildPending) {
-                if (hasVisibleGrid(bitmap)) {
-                    gridRebuildPending = false
-                    gridMissingFrames = 0
-                    gridRebuildTapSent = false
-                    stableFrames = 0
-                    previousStableArrows = emptyList()
-                    previousDarkMask = null
-                    autoPlayStatus = "격자 재생성 확인 · 화살표 분석 재개"
-                    updateNotification(autoPlayStatus)
+                if (gridRebuildTapSent) {
+                    // Wait for the newly generated grid to become visible.
+                    if (hasVisibleGrid(bitmap)) {
+                        gridRebuildPending = false
+                        gridMissingFrames = 0
+                        gridRebuildTapSent = false
+                        stableFrames = 0
+                        previousStableArrows = emptyList()
+                        previousDarkMask = null
+                        autoPlayStatus = "격자 재생성 확인 · 화살표 분석 재개"
+                        updateNotification(autoPlayStatus)
+                    }
                     return
                 }
 
+                // Do not mistake the short animation delay after a removal for
+                // a missing grid. Require two consecutive grid-free frames.
+                if (hasVisibleGrid(bitmap)) {
+                    gridMissingFrames = 0
+                    return
+                }
                 gridMissingFrames++
-                if (gridMissingFrames >= 2 && !gridRebuildTapSent && !hashTapInProgress) {
+                if (gridMissingFrames >= 2 && !hashTapInProgress) {
                     val center = findHashButtonCenter(bitmap)
                     val service = MazeAccessibilityService.instance
                     if (center != null && service != null) {
