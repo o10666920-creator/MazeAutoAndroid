@@ -56,7 +56,8 @@ object MazeFramePipeline {
             }
         }
 
-        val detected = detectBoardBounds(pixels, width, height)
+        // Board bounds are stable once locked; do not rescan the full screen on every frame.
+        val detected = if (lastBoardBounds == null) detectBoardBounds(pixels, width, height) else null
         synchronized(frameLock) {
             latestPixels = pixels
             lastFrameWidth = width
