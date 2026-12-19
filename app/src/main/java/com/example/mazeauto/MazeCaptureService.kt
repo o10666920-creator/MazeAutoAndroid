@@ -935,21 +935,20 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        // Dense levels can make a pixel ray hit unrelated maze strokes.
-        // Use the arrow-to-arrow dependency order as the primary move plan;
-        // keep pixel-ray results as diagnostics and a fallback only.
+        // Never tap an arrow solely because the approximate dependency
+        // solver placed it first. A false dependency-free result can select
+        // a visibly blocked arrow (the tap is delivered, but ink stays).
+        // The live pixel-ray check is the safety gate for every tap.
         val clearCount = pathChecks.count { it.clear == true }
         val blockedCount = pathChecks.count { it.clear == false }
-        val nextId = solution.orderedArrowIds.firstOrNull()
-        val candidate = nextId?.let { arrows.getOrNull(it) }
-            ?.takeIf { it.confidence >= 0.58 }
-            ?: pathChecks
-                .filter { it.clear == true && it.arrow.confidence >= 0.58 }
-                .maxByOrNull { it.arrow.confidence }
-                ?.arrow
+        val candidate = pathChecks
+            .asSequence()
+            .filter { it.clear == true && it.arrow.confidence >= 0.58 }
+            .maxByOrNull { it.arrow.confidence }
+            ?.arrow
 
         if (candidate == null) {
-            autoPlayStatus = "제거 후보 없음 · 경로 통과 $clearCount / 차단 $blockedCount · 의존성 순서 ${solution.orderedArrowIds.size}개"
+            autoPlayStatus = "안전한 제거 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 계산 순서 후보 ${solution.orderedArrowIds.size}개 (터치 보류)"
             updateNotification(autoPlayStatus)
             return
         }
