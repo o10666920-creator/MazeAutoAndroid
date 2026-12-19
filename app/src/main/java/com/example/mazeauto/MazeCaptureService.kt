@@ -403,8 +403,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
             }
             // Do not run the expensive arrow detector before zoom/grid setup.
             // Two stable board-bound frames are enough to begin the setup flow.
-            if (bounds.width >= bitmap.width * 0.45f &&
-                bounds.height >= bitmap.height * 0.45f) mazeReadyFrames++ else mazeReadyFrames = 0
+            // Board bounds are already locked by MazeFramePipeline after
+            // multiple consistent frames. Do not require the maze to occupy
+            // 45% of the phone display: compact levels would remain stuck at 0/2.
+            if (bounds.width >= bitmap.width * 0.20f &&
+                bounds.height >= bitmap.height * 0.20f) {
+                mazeReadyFrames++
+            } else {
+                mazeReadyFrames = 0
+            }
             if (mazeReadyFrames < 2) {
                 autoPlayStatus = "미로판 확인 중 · 안정화 $mazeReadyFrames/2"
                 if (frameCount % 5L == 0L) updateNotification(autoPlayStatus)
