@@ -52,6 +52,7 @@ class MazeCaptureService : Service() {
     private var previousMaskHeight = 0
     private var disappearedGridPixels = 0
     private var gridAnalysisEnabled = false
+    private var currentAnalysisStartedAt = 0L
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -258,6 +259,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 bounds.height
             )
 
+            currentAnalysisStartedAt = System.currentTimeMillis()
             val arrows = arrowVision.detect(bitmap, boardRect)
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
@@ -286,6 +288,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val solution = MazeSolver.solve(nodes, dependencies)
 
             disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
+            if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -381,7 +384,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         if (hasVisibleGrid(bitmap)) {
             gridActivationInProgress = false
             gridTapSent = false
-            autoPlayEnabled = false
+            autoPlayEnabled = true
             gridAnalysisEnabled = true
             stableFrames = 0
             previousStableArrows = emptyList()
@@ -580,8 +583,14 @@ updateNotification("화면 캡처가 시작되었습니다.")
             ?.arrow
 
         if (candidate == null) {
+            autoPlayStatus = "안전한 경로 탐색 중 · 클릭 대기"
+            return
+        }
+
+        val elapsedMs = System.currentTimeMillis() - currentAnalysisStartedAt
+        if (elapsedMs > 2000L) {
             autoPlayEnabled = false
-            autoPlayStatus = "자동 클릭 안전 중단 · 경로가 열린 화살표 후보 없음"
+            autoPlayStatus = "2초 초과 · 안전을 위해 자동 클릭 중단 (${elapsedMs}ms)"
             updateNotification(autoPlayStatus)
             return
         }
@@ -595,7 +604,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 autoPlayStatus = "자동 클릭 안전 중단 · 터치 동작 실패"
                 updateNotification(autoPlayStatus)
             } else {
-                autoPlayStatus = "화살표 터치 완료 · 제거 여부 확인 중"
+                autoPlayStatus = "화살표 터치 완료 · 분석부터 클릭까지 ${elapsedMs}ms · 제거 여부 확인 중"
                 updateNotification(autoPlayStatus)
             }
         }
