@@ -486,7 +486,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 updateNotification(autoPlayStatus)
             }
 
-            if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks, bitmap, bounds)
+            if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks, bitmap, bounds, solution)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -559,9 +559,24 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     ) <= 24.0
             }
             cachedArrows = remaining
-            // The original dependency plan is retained for diagnostics.
-            // Autoplay uses fresh pixel-ray checks; rebuilding the O(n²)
-            // dependency graph after every tap only burns the 90s budget.
+            val board = MazeFramePipeline.lastBoardBounds
+            cachedDependencies = if (board != null) {
+                TrackAnalyzer.findDependencies(
+                    remaining.mapIndexed { index, arrow ->
+                        ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                    },
+                    board.width,
+                    board.height
+                )
+            } else emptyList()
+            // Rebuild the inexpensive arrow dependency graph after each
+            // confirmed removal so solver IDs match the remaining arrows.
+            cachedSolution = MazeSolver.solve(
+                remaining.mapIndexed { index, arrow ->
+                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                },
+                cachedDependencies
+            )
             cachedPathChecks = emptyList()
             pathRefreshNeeded = true
             removedArrowCount++
@@ -806,7 +821,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
         dependencies: List<ArrowDependency>,
         pathChecks: List<TrackAnalyzer.PathCheck>,
         bitmap: Bitmap,
-        bounds: MazeBoardBounds
+        bounds: MazeBoardBounds,
+        solution: SolveResult
     ) {
         if (!autoPlayEnabled) return
 
@@ -919,17 +935,21 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        // TrackAnalyzer now tests the straight exit lane against actual
-        // dark maze strokes, not the decorative lavender guide grid.
+        // Dense levels can make a pixel ray hit unrelated maze strokes.
+        // Use the arrow-to-arrow dependency order as the primary move plan;
+        // keep pixel-ray results as diagnostics and a fallback only.
         val clearCount = pathChecks.count { it.clear == true }
         val blockedCount = pathChecks.count { it.clear == false }
-        val candidate = pathChecks
-            .filter { it.clear == true && it.arrow.confidence >= 0.72 }
-            .maxByOrNull { it.arrow.confidence }
-            ?.arrow
+        val nextId = solution.orderedArrowIds.firstOrNull()
+        val candidate = nextId?.let { arrows.getOrNull(it) }
+            ?.takeIf { it.confidence >= 0.58 }
+            ?: pathChecks
+                .filter { it.clear == true && it.arrow.confidence >= 0.58 }
+                .maxByOrNull { it.arrow.confidence }
+                ?.arrow
 
         if (candidate == null) {
-            autoPlayStatus = "클릭 후보 없음 · 통과 $clearCount / 차단 $blockedCount"
+            autoPlayStatus = "제거 후보 없음 · 경로 통과 $clearCount / 차단 $blockedCount · 의존성 순서 ${solution.orderedArrowIds.size}개"
             updateNotification(autoPlayStatus)
             return
         }
