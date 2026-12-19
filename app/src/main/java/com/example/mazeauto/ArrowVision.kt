@@ -156,13 +156,21 @@ class ArrowVision {
         var expected = 0
         var matched = 0
         var actual = 0
+        val templateRow = ByteArray(template.cols())
+        val imageRow = ByteArray(template.cols())
         for (ty in 0 until template.rows()) {
-            for (tx in 0 until template.cols()) {
-                val px = x + tx
-                val py = y + ty
-                if (px !in 0 until binary.cols() || py !in 0 until binary.rows()) continue
-                val isExpected = template.get(ty, tx)[0] > 0.0
-                val isInk = binary.get(py, px)[0] > 0.0
+            val py = y + ty
+            if (py !in 0 until binary.rows()) continue
+            template.get(ty, 0, templateRow)
+            val startX = x.coerceAtLeast(0)
+            val endX = (x + template.cols()).coerceAtMost(binary.cols())
+            if (startX >= endX) continue
+            binary.get(py, startX, imageRow)
+            val offset = startX - x
+            for (px in startX until endX) {
+                val tx = px - x
+                val isExpected = templateRow[tx].toInt() != 0
+                val isInk = imageRow[px - startX].toInt() != 0
                 if (isExpected) {
                     expected++
                     if (isInk) matched++
