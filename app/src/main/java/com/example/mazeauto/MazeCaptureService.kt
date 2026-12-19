@@ -63,6 +63,9 @@ class MazeCaptureService : Service() {
     private var disappearedGridPixels = 0
     private var gridAnalysisEnabled = false
     private var currentAnalysisStartedAt = 0L
+    private var stageStartedAt = 0L
+    private var lastAnalysisDurationMs = 0L
+    private var analysisRetryCount = 0
     private var hashTapInProgress = false
     private var gridRebuildPending = false
     private var gridMissingFrames = 0
@@ -110,6 +113,9 @@ class MazeCaptureService : Service() {
             initialArrowCount = 0
             currentArrowCount = 0
             removedArrowCount = 0
+            stageStartedAt = 0L
+            lastAnalysisDurationMs = 0L
+            analysisRetryCount = 0
             overlayStatus = autoPlayStatus
             showProgressOverlay()
             stableFrames = 0
@@ -278,6 +284,19 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
 
+            if (gridAnalysisEnabled && stageStartedAt > 0L) {
+                val stageElapsed = System.currentTimeMillis() - stageStartedAt
+                if (stageElapsed >= 20_000L) {
+                    autoPlayEnabled = false
+                    gridAnalysisEnabled = false
+                    gridRebuildPending = false
+                    pendingTap = null
+                    autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 20초"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
+            }
+
             if (bounds == null) {
                 updateNotification(
                     "캡처 정상 · ${width}×${height} · " +
@@ -339,6 +358,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             }
 
             currentAnalysisStartedAt = System.currentTimeMillis()
+            val analysisStartedAt = currentAnalysisStartedAt
             val arrows = arrowVision.detect(bitmap, boardRect)
             currentArrowCount = arrows.size
             if (initialArrowCount == 0 && arrows.isNotEmpty()) initialArrowCount = arrows.size
@@ -367,6 +387,18 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 bounds.height
             )
             val solution = MazeSolver.solve(nodes, dependencies)
+
+            lastAnalysisDurationMs = System.currentTimeMillis() - analysisStartedAt
+            if (lastAnalysisDurationMs > 5_000L) {
+                analysisRetryCount++
+                stableFrames = 0
+                previousStableArrows = emptyList()
+                pendingTap = null
+                pendingWaitFrames = 0
+                autoPlayStatus = "분석 ${lastAnalysisDurationMs / 1000.0}s 초과 · 새 화면 캡처 후 재분석 ${analysisRetryCount}회"
+                updateNotification(autoPlayStatus)
+                return
+            }
 
             disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
             if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks)
@@ -493,6 +525,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
             gridTapSent = false
             autoPlayEnabled = true
             gridAnalysisEnabled = true
+            stageStartedAt = System.currentTimeMillis()
+            lastAnalysisDurationMs = 0L
+            analysisRetryCount = 0
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -606,6 +641,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
+        if (stageStartedAt > 0L && System.currentTimeMillis() - stageStartedAt >= 20_000L) {
+            autoPlayEnabled = false
+            gridAnalysisEnabled = false
+            pendingTap = null
+            autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 20초"
+            updateNotification(autoPlayStatus)
+            return
+        }
+
         val previous = previousStableArrows
         // 1:1 근접 매칭으로 중복 후보가 여러 화살표에 동시에 대응하는
         // 기존 안정화 판정 오류를 방지합니다.
@@ -681,7 +725,13 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         if (arrows.isEmpty()) {
             autoPlayEnabled = false
-            autoPlayStatus = "자동 클릭 종료 · 검출된 화살표 없음"
+            gridAnalysisEnabled = false
+            if (initialArrowCount > 0 && removedArrowCount >= initialArrowCount) {
+                autoPlayStatus = "단계 클리어 · 전체 화살촉 ${removedArrowCount}개 제거 완료"
+            } else {
+                autoPlayStatus = "화살표 미검출 · 화면 재확인 필요"
+            }
+            stageStartedAt = 0L
             updateNotification(autoPlayStatus)
             return
         }
@@ -959,12 +1009,20 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val status = overlayStatusView ?: return
         val running = isAutoplayRunning()
         overlayToggleButton?.text = if (running) "자동클릭 정지" else "자동클릭 시작"
-        status.visibility = if (overlayCollapsed) View.GONE else View.VISIBLE
-        status.text = "상태: ${if (running) "실행 중" else "대기"}\n" +
-            "$message\n" +
-            "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
-            "제거 완료: $removedArrowCount\n" +
-            "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}"
+        status.visibility = View.VISIBLE
+        val stageElapsed = if (stageStartedAt > 0L) System.currentTimeMillis() - stageStartedAt else 0L
+        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(20.0)
+        status.text = if (overlayCollapsed) {
+            "${if (running) "실행 중" else "대기"} · 제거 $removedArrowCount/$initialArrowCount · 단계 ${"%.1f".format(stageSeconds)}/20초 · 분석 ${lastAnalysisDurationMs}ms"
+        } else {
+            "상태: ${if (running) "실행 중" else "대기"}\n" +
+                "$message\n" +
+                "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
+                "제거 완료: $removedArrowCount\n" +
+                "단계 경과: ${"%.1f".format(stageSeconds)}/20초\n" +
+                "최근 분석: ${lastAnalysisDurationMs}ms (제한 5초)\n" +
+                "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}"
+        }
         val controls = overlayView?.getChildAt(1) as? LinearLayout
         (controls?.getChildAt(1) as? Button)?.text = if (overlayCollapsed) "펼치기" else "접기"
     }
