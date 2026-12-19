@@ -16,6 +16,10 @@ import android.os.IBinder
 import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.WindowManager
+import android.view.Gravity
+import android.view.MotionEvent
+import android.graphics.drawable.GradientDrawable
+import android.widget.TextView
 import org.opencv.core.Rect
 import org.opencv.android.OpenCVLoader
 import android.graphics.Bitmap
@@ -24,6 +28,7 @@ import android.graphics.Paint
 import android.graphics.Color
 import android.content.ContentValues
 import android.provider.MediaStore
+import android.provider.Settings
 
 class MazeCaptureService : Service() {
 
@@ -58,6 +63,13 @@ class MazeCaptureService : Service() {
     private var gridRebuildPending = false
     private var gridMissingFrames = 0
     private var gridRebuildTapSent = false
+    private var overlayWindowManager: WindowManager? = null
+    private var overlayView: TextView? = null
+    private var overlayCollapsed = false
+    private var overlayStatus = "대기 중"
+    private var initialArrowCount = 0
+    private var currentArrowCount = 0
+    private var removedArrowCount = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -89,6 +101,11 @@ class MazeCaptureService : Service() {
             zoomGestureSent = false
             zoomWaitFrames = 0
             autoPlayStatus = "미로 로딩 감지 · 전체 화면 맞춤 준비"
+            initialArrowCount = 0
+            currentArrowCount = 0
+            removedArrowCount = 0
+            overlayStatus = autoPlayStatus
+            showProgressOverlay()
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -317,6 +334,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
             currentAnalysisStartedAt = System.currentTimeMillis()
             val arrows = arrowVision.detect(bitmap, boardRect)
+            currentArrowCount = arrows.size
+            if (initialArrowCount == 0 && arrows.isNotEmpty()) initialArrowCount = arrows.size
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
             if (!debugImageSaved) {
@@ -622,6 +641,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 pendingWaitFrames = 0
                 stableFrames = 0
                 previousStableArrows = emptyList()
+                removedArrowCount++
+                currentArrowCount = arrows.size
                 gridRebuildPending = true
                 gridMissingFrames = 0
                 gridRebuildTapSent = false
@@ -844,11 +865,63 @@ updateNotification("화면 캡처가 시작되었습니다.")
             .build()
     }
 
+    private fun showProgressOverlay() {
+        if (Build.VERSION.SDK_INT < 23 || !Settings.canDrawOverlays(this)) return
+        if (overlayView != null) { updateProgressOverlay(overlayStatus); return }
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val view = TextView(this).apply {
+                setTextColor(Color.WHITE); textSize = 12f; setPadding(14, 10, 14, 10)
+                background = GradientDrawable().apply { setColor(Color.argb(220, 28, 34, 48)); cornerRadius = 18f; setStroke(1, Color.argb(150, 170, 185, 220)) }
+                elevation = 8f
+            }
+            val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+            val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 150 }
+            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false
+            view.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downX).toInt(); val dy = (event.rawY - downY).toInt()
+                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) dragged = true
+                        if (dragged) { params.x = startX + dx; params.y = startY + dy; try { wm.updateViewLayout(view, params) } catch (_: Exception) {} }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> { if (!dragged) { overlayCollapsed = !overlayCollapsed; updateProgressOverlay(overlayStatus) }; true }
+                    else -> true
+                }
+            }
+            wm.addView(view, params); overlayWindowManager = wm; overlayView = view; updateProgressOverlay(overlayStatus)
+        } catch (_: Exception) { overlayView = null; overlayWindowManager = null }
+    }
+
+    private fun updateProgressOverlay(message: String) {
+        overlayStatus = message
+        val view = overlayView ?: return
+        view.text = if (overlayCollapsed) {
+            "MazeAuto · ${if (autoPlayEnabled) "실행 중" else "대기"}"
+        } else {
+            "MazeAuto  ${if (autoPlayEnabled) "● 실행 중" else "○ 대기"}\n" +
+                "$message\n" +
+                "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
+                "제거 완료: $removedArrowCount\n" +
+                "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}\n" +
+                "탭: 접기 · 끌기: 이동"
+        }
+    }
+
+    private fun removeProgressOverlay() {
+        val view = overlayView ?: return
+        try { overlayWindowManager?.removeView(view) } catch (_: Exception) {}
+        overlayView = null; overlayWindowManager = null
+    }
     private fun updateNotification(message: String) {
         val manager =
             getSystemService(NotificationManager::class.java)
 
         manager.notify(7, buildNotification(message))
+        if (overlayView == null && gridActivationInProgress) showProgressOverlay()
+        updateProgressOverlay(message)
     }
 
     private fun createNotificationChannel() {
@@ -865,6 +938,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     override fun onDestroy() {
+        removeProgressOverlay()
         releaseCapture(true)
         super.onDestroy()
     }
