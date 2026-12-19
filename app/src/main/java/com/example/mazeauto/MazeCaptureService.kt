@@ -20,6 +20,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
+import android.widget.LinearLayout
+import android.widget.Button
+import android.view.View
+import android.view.ViewGroup
 import org.opencv.core.Rect
 import org.opencv.android.OpenCVLoader
 import android.graphics.Bitmap
@@ -64,7 +68,9 @@ class MazeCaptureService : Service() {
     private var gridMissingFrames = 0
     private var gridRebuildTapSent = false
     private var overlayWindowManager: WindowManager? = null
-    private var overlayView: TextView? = null
+    private var overlayView: LinearLayout? = null
+    private var overlayStatusView: TextView? = null
+    private var overlayToggleButton: Button? = null
     private var overlayCollapsed = false
     private var overlayStatus = "대기 중"
     private var initialArrowCount = 0
@@ -863,59 +869,163 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
     private fun buildNotification(message: String): Notification {
         return Notification.Builder(this, "maze_capture")
-            .setContentTitle("미로 화면 분석")
-            .setContentText(message)
-            .setStyle(
-                Notification.BigTextStyle().bigText(message)
-            )
-            .setSmallIcon(android.R.drawable.ic_menu_search)
-            .build()
+            .setContentTitle("미로 화면 분석    private fun isAutoplayRunning(): Boolean {
+        return autoPlayEnabled || gridActivationInProgress || gridAnalysisEnabled
     }
 
     private fun showProgressOverlay() {
         if (Build.VERSION.SDK_INT < 23 || !Settings.canDrawOverlays(this)) return
-        if (overlayView != null) { updateProgressOverlay(overlayStatus); return }
+        if (overlayView != null) {
+            updateProgressOverlay(overlayStatus)
+            return
+        }
         try {
             val wm = getSystemService(WINDOW_SERVICE) as WindowManager
-            val view = TextView(this).apply {
-                setTextColor(Color.WHITE); textSize = 12f; setPadding(14, 10, 14, 10)
-                background = GradientDrawable().apply { setColor(Color.argb(220, 28, 34, 48)); cornerRadius = 18f; setStroke(1, Color.argb(150, 170, 185, 220)) }
-                elevation = 8f
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(10, 8, 10, 8)
+                background = GradientDrawable().apply {
+                    setColor(Color.argb(232, 25, 31, 44))
+                    cornerRadius = 18f
+                    setStroke(1, Color.argb(170, 150, 170, 210))
+                }
+                elevation = 10f
             }
-            val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-            val params = WindowManager.LayoutParams(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 150 }
-            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false
-            view.setOnTouchListener { _, event ->
+
+            val header = TextView(this).apply {
+                text = "MazeAuto  ·  진행창  ⋮"
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                setPadding(8, 5, 8, 8)
+            }
+            val status = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                setPadding(8, 5, 8, 7)
+            }
+            val controls = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val toggle = Button(this).apply {
+                textSize = 11f
+                isAllCaps = false
+                setOnClickListener {
+                    val action = if (isAutoplayRunning()) ACTION_AUTOPLAY_OFF else ACTION_AUTOPLAY_ON
+                    startService(Intent(this@MazeCaptureService, MazeCaptureService::class.java).apply {
+                        this.action = action
+                    })
+                }
+            }
+            val collapse = Button(this).apply {
+                text = if (overlayCollapsed) "펼치기" else "접기"
+                textSize = 11f
+                isAllCaps = false
+                setOnClickListener {
+                    overlayCollapsed = !overlayCollapsed
+                    updateProgressOverlay(overlayStatus)
+                }
+            }
+            controls.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            controls.addView(collapse, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            root.addView(header)
+            root.addView(controls)
+            root.addView(status)
+
+            val type = if (Build.VERSION.SDK_INT >= 26) {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_PHONE
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = 12
+                y = 150
+            }
+
+            // Drag from the header; a stationary tap also folds/unfolds the details.
+            var downX = 0f
+            var downY = 0f
+            var startX = 0
+            var startY = 0
+            var dragged = false
+            header.setOnTouchListener { _, event ->
                 when (event.action) {
-                    MotionEvent.ACTION_DOWN -> { downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; true }
-                    MotionEvent.ACTION_MOVE -> {
-                        val dx = (event.rawX - downX).toInt(); val dy = (event.rawY - downY).toInt()
-                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) dragged = true
-                        if (dragged) { params.x = startX + dx; params.y = startY + dy; try { wm.updateViewLayout(view, params) } catch (_: Exception) {} }
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX
+                        downY = event.rawY
+                        startX = params.x
+                        startY = params.y
+                        dragged = false
                         true
                     }
-                    MotionEvent.ACTION_UP -> { if (!dragged) { overlayCollapsed = !overlayCollapsed; updateProgressOverlay(overlayStatus) }; true }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downX).toInt()
+                        val dy = (event.rawY - downY).toInt()
+                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) dragged = true
+                        if (dragged) {
+                            params.x = startX + dx
+                            params.y = startY + dy
+                            try { wm.updateViewLayout(root, params) } catch (_: Exception) {}
+                        }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!dragged) {
+                            overlayCollapsed = !overlayCollapsed
+                            updateProgressOverlay(overlayStatus)
+                        }
+                        true
+                    }
                     else -> true
                 }
             }
-            wm.addView(view, params); overlayWindowManager = wm; overlayView = view; updateProgressOverlay(overlayStatus)
-        } catch (_: Exception) { overlayView = null; overlayWindowManager = null }
+
+            wm.addView(root, params)
+            overlayWindowManager = wm
+            overlayView = root
+            overlayStatusView = status
+            overlayToggleButton = toggle
+            updateProgressOverlay(overlayStatus)
+        } catch (_: Exception) {
+            overlayView = null
+            overlayStatusView = null
+            overlayToggleButton = null
+            overlayWindowManager = null
+        }
     }
 
     private fun updateProgressOverlay(message: String) {
         overlayStatus = message
-        val view = overlayView ?: return
-        view.text = if (overlayCollapsed) {
-            "MazeAuto · ${if (autoPlayEnabled) "실행 중" else "대기"}"
-        } else {
-            "MazeAuto  ${if (autoPlayEnabled) "● 실행 중" else "○ 대기"}\n" +
-                "$message\n" +
-                "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
-                "제거 완료: $removedArrowCount\n" +
-                "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}\n" +
-                "탭: 접기 · 끌기: 이동"
-        }
+        val status = overlayStatusView ?: return
+        val running = isAutoplayRunning()
+        overlayToggleButton?.text = if (running) "자동클릭 정지" else "자동클릭 시작"
+        status.visibility = if (overlayCollapsed) View.GONE else View.VISIBLE
+        status.text =
+            "상태: ${if (running) "실행 중" else "대기"}\n" +
+            "$message\n" +
+            "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
+            "제거 완료: $removedArrowCount\n" +
+            "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}"
     }
+
+    private fun removeProgressOverlay() {
+        val view = overlayView ?: return
+        try { overlayWindowManager?.removeView(view) } catch (_: Exception) {}
+        overlayView = null
+        overlayStatusView = null
+        overlayToggleButton = null
+        overlayWindowManager = null
+    }
+
+}
 
     private fun removeProgressOverlay() {
         val view = overlayView ?: return
