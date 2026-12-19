@@ -58,7 +58,9 @@ class ArrowVision {
 
             // Templates are defined for the 840 px working image.
             val boardScale = 1.0
-            val sizes = (9..22).toList()
+            // Five representative scales replace fourteen near-duplicate
+            // template passes, reducing full-board matching work.
+            val sizes = listOf(10, 13, 16, 19, 22)
 
             // The hint pill and # control overlap the board. If their
             // characteristic colors are present, mask only their covered
@@ -83,7 +85,7 @@ class ArrowVision {
                             Imgproc.TM_CCOEFF_NORMED
                         )
 
-                        for (attempt in 0 until 40) {
+                        for (attempt in 0 until 24) {
                             val match = Core.minMaxLoc(result)
                             val score = match.maxVal
 
