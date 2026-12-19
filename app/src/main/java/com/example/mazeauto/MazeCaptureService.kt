@@ -364,14 +364,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
             if (initialArrowCount == 0 && arrows.isNotEmpty()) initialArrowCount = arrows.size
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
 
-            if (!debugImageSaved) {
-                updateNotification("분석 캡처 저장 시도 · 화살표 ${arrows.size}개 검출")
-                debugImageSaved = saveDebugImage(bitmap, arrows, pathChecks)
-                if (!debugImageSaved) {
-                    updateNotification("분석 캡처 저장 실패 · 다음 프레임에서 재시도")
-                }
-            }
-
+            // Full-resolution PNG export is intentionally excluded from the
+            // autoplay hot path. Synchronous MediaStore compression blocked
+            // capture processing and could trigger repeated analysis retries.
             val up = arrows.count { it.direction == Direction.UP }
             val right = arrows.count { it.direction == Direction.RIGHT }
             val down = arrows.count { it.direction == Direction.DOWN }
@@ -389,15 +384,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val solution = MazeSolver.solve(nodes, dependencies)
 
             lastAnalysisDurationMs = System.currentTimeMillis() - analysisStartedAt
+            // A slow but completed analysis is still useful. Discarding it
+            // caused the same expensive full-board scan to run again forever.
+            // Reuse this result; refresh analysis after an actual board change.
             if (lastAnalysisDurationMs > 5_000L) {
-                analysisRetryCount++
-                stableFrames = 0
-                previousStableArrows = emptyList()
-                pendingTap = null
-                pendingWaitFrames = 0
-                autoPlayStatus = "분석 ${lastAnalysisDurationMs / 1000.0}s 초과 · 새 화면 캡처 후 재분석 ${analysisRetryCount}회"
+                autoPlayStatus = "분석 완료 · ${lastAnalysisDurationMs / 1000.0}s · 결과 재사용"
                 updateNotification(autoPlayStatus)
-                return
             }
 
             disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
