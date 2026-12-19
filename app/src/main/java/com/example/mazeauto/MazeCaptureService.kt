@@ -512,7 +512,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
 
         gridWaitFrames++
-        if (hasVisibleGrid(bitmap)) {
+        val activationBounds = MazeFramePipeline.lastBoardBounds
+        val activationBoard = activationBounds?.let {
+            Rect(it.left, it.top, it.width, it.height)
+        }
+        if (activationBoard != null && hasVisibleGrid(bitmap, activationBoard)) {
             gridActivationInProgress = false
             gridTapSent = false
             autoPlayEnabled = true
