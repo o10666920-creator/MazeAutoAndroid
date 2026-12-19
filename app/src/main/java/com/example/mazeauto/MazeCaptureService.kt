@@ -69,6 +69,7 @@ class MazeCaptureService : Service() {
     private var hashTapInProgress = false
     private var gridRebuildPending = false
     private var gridMissingFrames = 0
+    private var gridRebuildWaitFrames = 0
     private var gridRebuildTapSent = false
     private var overlayWindowManager: WindowManager? = null
     private var overlayView: LinearLayout? = null
@@ -321,38 +322,25 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 if (gridRebuildTapSent) {
                     // Wait for the newly generated grid to become visible.
                     if (hasVisibleGrid(bitmap, boardRect)) {
-                        gridRebuildPending = false
-                        gridMissingFrames = 0
-                        gridRebuildTapSent = false
-                        val removed = pendingTap
-                        if (removed != null) {
-                            cachedArrows = (cachedArrows ?: emptyList()).filterNot {
-                                it.direction == removed.direction &&
-                                    kotlin.math.hypot(
-                                        (it.x - removed.x).toDouble(),
-                                        (it.y - removed.y).toDouble()
-                                    ) <= 24.0
-                            }
-                            removedArrowCount++
-                            currentArrowCount = cachedArrows?.size ?: 0
-                        }
-                        pendingTap = null
-                        pendingWaitFrames = 0
-                        stableFrames = 2
-                        previousStableArrows = cachedArrows ?: emptyList()
-                        previousDarkMask = null
-                        autoPlayStatus = "격자 재생성 확인 · 저장된 화살표 좌표 재사용"
-                        updateNotification(autoPlayStatus)
+                        finishCachedArrowRemoval("격자 재생성 확인 · 저장된 화살표 좌표 재사용")
                     }
                     return
                 }
 
-                // Do not mistake the short animation delay after a removal for
-                // a missing grid. Require two consecutive grid-free frames.
                 if (hasVisibleGrid(bitmap, boardRect)) {
                     gridMissingFrames = 0
+                    gridRebuildWaitFrames++
+                    // Some levels keep the guide grid visible after a tap.
+                    // Do not deadlock waiting for a disappearance that never
+                    // happens: after a short grace period, retire the tapped
+                    // cached arrow and continue using the original detection.
+                    if (gridRebuildWaitFrames >= 5) {
+                        finishCachedArrowRemoval("격자 유지 확인 · 저장된 화살표 좌표로 계속")
+                    }
                     return
                 }
+
+                gridRebuildWaitFrames = 0
                 gridMissingFrames++
                 if (gridMissingFrames >= 2 && !hashTapInProgress) {
                     val center = findHashButtonCenter(bitmap)
@@ -452,6 +440,40 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+
+    private fun finishCachedArrowRemoval(status: String) {
+        val removed = pendingTap
+        if (removed != null) {
+            val remaining = (cachedArrows ?: emptyList()).filterNot {
+                it.direction == removed.direction &&
+                    kotlin.math.hypot(
+                        (it.x - removed.x).toDouble(),
+                        (it.y - removed.y).toDouble()
+                    ) <= 24.0
+            }
+            cachedArrows = remaining
+            cachedDependencies = TrackAnalyzer.findDependencies(
+                remaining.mapIndexed { index, arrow ->
+                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                },
+                MazeFramePipeline.lastBoardBounds?.width ?: 0,
+                MazeFramePipeline.lastBoardBounds?.height ?: 0
+            )
+            removedArrowCount++
+            currentArrowCount = remaining.size
+        }
+        pendingTap = null
+        pendingWaitFrames = 0
+        gridRebuildPending = false
+        gridMissingFrames = 0
+        gridRebuildWaitFrames = 0
+        gridRebuildTapSent = false
+        stableFrames = 2
+        previousStableArrows = cachedArrows ?: emptyList()
+        previousDarkMask = null
+        autoPlayStatus = status
+        updateNotification(autoPlayStatus)
+    }
 
     private fun handleGridActivation(bitmap: Bitmap, frameCount: Long) {
         if (!gridTapSent) {
@@ -740,6 +762,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 currentArrowCount = arrows.size
                 gridRebuildPending = true
                 gridMissingFrames = 0
+                gridRebuildWaitFrames = 0
                 gridRebuildTapSent = false
                 autoPlayStatus = "화살표 제거 확인 · 격자 재생성 대기"
                 updateNotification(autoPlayStatus)
