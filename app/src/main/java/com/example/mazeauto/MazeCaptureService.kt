@@ -792,11 +792,13 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
             }
         }
-        val rowThreshold = (width * 0.008f).toInt().coerceAtLeast(2)
-        val colThreshold = (height * 0.008f).toInt().coerceAtLeast(2)
+        // Require long, line-like strokes in both axes. Isolated guide
+        // dots and pale UI pixels must not be mistaken for a rebuilt grid.
+        val rowThreshold = (width * 0.025f).toInt().coerceAtLeast(8)
+        val colThreshold = (height * 0.025f).toInt().coerceAtLeast(8)
         val activeRows = rowHits.count { it >= rowThreshold }
         val activeCols = colHits.count { it >= colThreshold }
-        return totalHits >= 20 && activeRows >= 3 && activeCols >= 3
+        return totalHits >= 120 && activeRows >= 2 && activeCols >= 2
     }
 
     private fun processAutoPlay(
