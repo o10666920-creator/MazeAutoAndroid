@@ -343,6 +343,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 autoPlayStatus = "미로판 전체 맞춤 · 핀치 줌아웃 실행"
                 updateNotification(autoPlayStatus)
                 accessibility.pinchZoomOut(cx, cy, span, span * 0.18f) { success ->
+                    // Zoom can move/resize the puzzle. Discard the pre-zoom
+                    // bounds and reacquire them from three stable post-zoom frames.
+                    MazeFramePipeline.resetBoardBounds()
                     if (success) {
                         zoomWaitFrames = 0
                         autoPlayStatus = "화면 축소 적용 대기 · 새 프레임 확인 중"
