@@ -72,6 +72,9 @@ class MazeCaptureService : Service() {
     private var gridMissingFrames = 0
     private var gridRebuildWaitFrames = 0
     private var gridRebuildTapSent = false
+    private var gridRebuildRetryCount = 0
+    private var cachedPathChecks: List<TrackAnalyzer.PathCheck> = emptyList()
+    private var pathRefreshNeeded = true
     private var overlayWindowManager: WindowManager? = null
     private var overlayView: LinearLayout? = null
     private var overlayStatusView: TextView? = null
@@ -120,6 +123,9 @@ class MazeCaptureService : Service() {
             removedArrowCount = 0
             cachedArrows = null
             cachedDependencies = emptyList()
+            cachedPathChecks = emptyList()
+            pathRefreshNeeded = true
+            gridRebuildRetryCount = 0
             stageStartedAt = 0L
             lastAnalysisDurationMs = 0L
             analysisRetryCount = 0
@@ -350,14 +356,32 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
 
                 if (gridRebuildTapSent) {
-                    // Wait for the newly generated grid to become visible.
+                    // Retry the # control if the guide grid does not return.
                     if (hasVisibleGrid(bitmap, boardRect)) {
                         gridRebuildPending = false
                         gridMissingFrames = 0
                         gridRebuildWaitFrames = 0
                         gridRebuildTapSent = false
-                        autoPlayStatus = "격자 재생성 확인 · 저장된 화살표 좌표 재사용"
+                        gridRebuildRetryCount = 0
+                        autoPlayStatus = "격자 재생성 확인 · 다음 화살촉 탐색"
                         updateNotification(autoPlayStatus)
+                    } else {
+                        gridRebuildWaitFrames++
+                        if (gridRebuildWaitFrames >= 8) {
+                            gridRebuildTapSent = false
+                            gridRebuildWaitFrames = 0
+                            gridRebuildRetryCount++
+                            if (gridRebuildRetryCount >= 3) {
+                                autoPlayEnabled = false
+                                gridAnalysisEnabled = false
+                                gridRebuildPending = false
+                                autoPlayStatus = "격자 재생성 실패 · # 버튼 3회 시도 후 안전 중단"
+                                updateNotification(autoPlayStatus)
+                                return
+                            }
+                            autoPlayStatus = "격자 미확인 · # 버튼 재시도 ${gridRebuildRetryCount}/3"
+                            updateNotification(autoPlayStatus)
+                        }
                     }
                     return
                 }
@@ -425,7 +449,13 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 dependencies = cachedDependencies
             }
             currentArrowCount = arrows.size
-            val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
+            // Recompute ray paths only after an actual arrow removal.
+            // Repeating a full-board scan every 80ms wastes the stage budget.
+            if (pathRefreshNeeded || cachedPathChecks.isEmpty()) {
+                cachedPathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
+                pathRefreshNeeded = false
+            }
+            val pathChecks = cachedPathChecks
 
             // Full-resolution PNG export is intentionally excluded from the
             // autoplay hot path. Synchronous MediaStore compression blocked
@@ -530,6 +560,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 MazeFramePipeline.lastBoardBounds?.width ?: 0,
                 MazeFramePipeline.lastBoardBounds?.height ?: 0
             )
+            cachedPathChecks = emptyList()
+            pathRefreshNeeded = true
             removedArrowCount++
             currentArrowCount = remaining.size
         }
@@ -845,6 +877,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 gridMissingFrames = 0
                 gridRebuildWaitFrames = 0
                 gridRebuildTapSent = false
+                gridRebuildRetryCount = 0
                 autoPlayStatus = "화살표 제거 확인 · 격자 재생성 대기"
                 updateNotification(autoPlayStatus)
                 return
