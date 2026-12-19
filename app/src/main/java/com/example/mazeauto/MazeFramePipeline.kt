@@ -102,8 +102,8 @@ object MazeFramePipeline {
         // Ignore header, screen-edge overlays, recorder handle and bottom UI.
         val minX = (width * 0.06f).toInt()
         val maxX = (width * 0.97f).toInt()
-        val minY = (height * 0.18f).toInt()
-        val maxY = (height * 0.985f).toInt()
+        val minY = (height * 0.10f).toInt()
+        val maxY = (height * 0.998f).toInt()
 
         for (y in minY until maxY step 2) {
             val rowOffset = y * width
