@@ -588,13 +588,6 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
 
         val elapsedMs = System.currentTimeMillis() - currentAnalysisStartedAt
-        if (elapsedMs > 2000L) {
-            autoPlayEnabled = false
-            autoPlayStatus = "2초 초과 · 안전을 위해 자동 클릭 중단 (${elapsedMs}ms)"
-            updateNotification(autoPlayStatus)
-            return
-        }
-
         pendingTap = candidate
         pendingWaitFrames = 0
         accessibility.tap(candidate.x, candidate.y) { success ->
