@@ -457,10 +457,6 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val refreshPathsNow = pathRefreshNeeded || cachedPathChecks.isEmpty()
             if (refreshPathsNow) {
                 cachedPathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
-                val nodes = arrows.mapIndexed { index, arrow ->
-                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
-                }
-                cachedSolution = MazeSolver.solve(nodes, dependencies)
                 disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
                 pathRefreshNeeded = false
             }
