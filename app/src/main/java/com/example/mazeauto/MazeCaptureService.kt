@@ -431,7 +431,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 "계산 순서(검증 필요): $orderText\n" +
                 "계산 막힘: $stuckText\n" +
                 "격자 변화: 사라진 선 픽셀 $disappearedGridPixels\n" +
-                "자동 화살촉 클릭: 꺼짐"
+                "자동 화살촉 클릭: ${if (autoPlayEnabled) "켜짐" else "꺼짐"}\n" +
+                "자동 처리 상태: $autoPlayStatus"
 
             updateNotification(message)
 
