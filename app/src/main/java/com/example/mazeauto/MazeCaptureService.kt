@@ -835,38 +835,42 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
 
         val previous = previousStableArrows
-        // 1:1 근접 매칭으로 중복 후보가 여러 화살표에 동시에 대응하는
-        // 기존 안정화 판정 오류를 방지합니다.
-        val unmatched = arrows.toMutableList()
-        var matched = 0
-        if (previous.isNotEmpty() && previous.size == arrows.size) {
-            for (old in previous) {
-                val nearest = unmatched.indices
-                    .filter { unmatched[it].direction == old.direction }
-                    .minByOrNull { index ->
-                        kotlin.math.hypot(
-                            (unmatched[index].x - old.x).toDouble(),
-                            (unmatched[index].y - old.y).toDouble()
+        if (previous === arrows) {
+            // Cached detection list is unchanged; no O(n²) rematching needed.
+            stableFrames++
+        } else {
+            // 1:1 proximity matching is only needed when the detected list changes.
+            val unmatched = arrows.toMutableList()
+            var matched = 0
+            if (previous.isNotEmpty() && previous.size == arrows.size) {
+                for (old in previous) {
+                    val nearest = unmatched.indices
+                        .filter { unmatched[it].direction == old.direction }
+                        .minByOrNull { index ->
+                            kotlin.math.hypot(
+                                (unmatched[index].x - old.x).toDouble(),
+                                (unmatched[index].y - old.y).toDouble()
+                            )
+                        }
+                    if (nearest != null) {
+                        val current = unmatched[nearest]
+                        val distance = kotlin.math.hypot(
+                            (current.x - old.x).toDouble(),
+                            (current.y - old.y).toDouble()
                         )
-                    }
-                if (nearest != null) {
-                    val current = unmatched[nearest]
-                    val distance = kotlin.math.hypot(
-                        (current.x - old.x).toDouble(),
-                        (current.y - old.y).toDouble()
-                    )
-                    if (distance <= 32.0) {
-                        matched++
-                        unmatched.removeAt(nearest)
+                        if (distance <= 32.0) {
+                            matched++
+                            unmatched.removeAt(nearest)
+                        }
                     }
                 }
             }
+            val sameFrame = previous.isNotEmpty() &&
+                previous.size == arrows.size &&
+                matched >= (arrows.size * 0.95).toInt().coerceAtLeast(arrows.size - 1)
+            stableFrames = if (sameFrame) stableFrames + 1 else 1
+            previousStableArrows = arrows
         }
-        val sameFrame = previous.isNotEmpty() &&
-            previous.size == arrows.size &&
-            matched >= (arrows.size * 0.95).toInt().coerceAtLeast(arrows.size - 1)
-        stableFrames = if (sameFrame) stableFrames + 1 else 1
-        previousStableArrows = arrows
 
         val pending = pendingTap
         if (pending != null) {
