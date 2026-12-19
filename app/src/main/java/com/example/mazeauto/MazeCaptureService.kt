@@ -726,35 +726,43 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun hasVisibleGrid(bitmap: Bitmap, board: Rect): Boolean {
-        // Grid artwork exists only inside the maze board. Avoid scanning the
-        // status bar, controls and floating overlay on every captured frame.
-        val left = board.x.coerceIn(0, bitmap.width)
-        val top = board.y.coerceIn(0, bitmap.height)
-        val width = board.width.coerceAtMost(bitmap.width - left)
-        val height = board.height.coerceAtMost(bitmap.height - top)
+        // Guide dots are drawn just outside the dark maze-stroke bounds.
+        // Expand the scan area so a tight board rectangle does not exclude
+        // the very grid markers we are trying to detect.
+        val marginX = (board.width * 0.18f).toInt().coerceAtLeast(12)
+        val marginY = (board.height * 0.18f).toInt().coerceAtLeast(12)
+        val left = (board.x - marginX).coerceIn(0, bitmap.width)
+        val top = (board.y - marginY).coerceIn(0, bitmap.height)
+        val right = (board.x + board.width + marginX).coerceIn(left, bitmap.width)
+        val bottom = (board.y + board.height + marginY).coerceIn(top, bitmap.height)
+        val width = right - left
+        val height = bottom - top
         if (width <= 0 || height <= 0) return false
 
-        val pixels = IntArray(width * height)
-        bitmap.getPixels(pixels, 0, width, left, top, width, height)
         val rowHits = IntArray(height)
         val colHits = IntArray(width)
+        var totalHits = 0
         for (y in 0 until height step 2) {
-            val rowOffset = y * width
             for (x in 0 until width step 2) {
-                val color = pixels[rowOffset + x]
+                val color = bitmap.getPixel(left + x, top + y)
                 val r = android.graphics.Color.red(color)
                 val g = android.graphics.Color.green(color)
                 val b = android.graphics.Color.blue(color)
-                if (r in 195..248 && g in 195..248 && b in 210..255 &&
-                    b >= r + 3 && kotlin.math.abs(r - g) < 18) {
+                // The game's guide grid is pale lavender/blue. Keep the
+                // channel test tolerant of anti-aliasing and screen scaling.
+                if (r in 185..250 && g in 185..250 && b in 200..255 &&
+                    b >= r + 2 && kotlin.math.abs(r - g) < 24) {
                     rowHits[y]++
                     colHits[x]++
+                    totalHits++
                 }
             }
         }
-        val activeRows = rowHits.count { it >= width * 0.035f }
-        val activeCols = colHits.count { it >= height * 0.035f }
-        return activeRows >= 4 && activeCols >= 4
+        val rowThreshold = (width * 0.008f).toInt().coerceAtLeast(2)
+        val colThreshold = (height * 0.008f).toInt().coerceAtLeast(2)
+        val activeRows = rowHits.count { it >= rowThreshold }
+        val activeCols = colHits.count { it >= colThreshold }
+        return totalHits >= 20 && activeRows >= 3 && activeCols >= 3
     }
 
     private fun processAutoPlay(
