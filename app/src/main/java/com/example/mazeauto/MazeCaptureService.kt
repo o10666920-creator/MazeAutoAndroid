@@ -798,23 +798,19 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        val blockedIds = dependencies.map { it.blockedArrowId to it.blockerArrowId }
-            .groupBy({ it.first }, { it.second })
-        val nodesById = arrows.indices.associateWith { arrows[it] }
-        val clearCount = pathChecks.count { it.clear == true }
-        val blockedCount = pathChecks.count { it.clear == false }
-        val unknownCount = pathChecks.count { it.clear == null }
-        val confidentClearCount = pathChecks.count {
-            it.clear == true && it.arrow.confidence >= 0.72
+        // The lavender guide grid is not the arrow's exit path. Pixel-ray
+        // checks against that grid rejected all candidates. Use the blocker
+        // graph: an arrow is ready only when no remaining arrow blocks it.
+        val blockersByArrow = dependencies
+            .groupBy({ it.blockedArrowId }, { it.blockerArrowId })
+        val readyIds = arrows.indices.filter { id ->
+            blockersByArrow[id].orEmpty().isEmpty()
         }
-        val candidate = pathChecks
-            .filter { it.clear == true && it.arrow.confidence >= 0.72 }
-            .maxByOrNull { it.arrow.confidence }
-            ?.arrow
+        val candidateId = readyIds.firstOrNull()
+        val candidate = candidateId?.let { arrows.getOrNull(it) }
 
         if (candidate == null) {
-            // Expose why no click was issued instead of silently appearing idle.
-            autoPlayStatus = "클릭 후보 없음 · 통과 $clearCount / 차단 $blockedCount / 미확인 $unknownCount · 신뢰도 통과 $confidentClearCount"
+            autoPlayStatus = "제거 가능 화살촉 없음 · 대기 ${arrows.size} · 관계 ${dependencies.size}"
             updateNotification(autoPlayStatus)
             return
         }
@@ -822,7 +818,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val elapsedMs = System.currentTimeMillis() - currentAnalysisStartedAt
         pendingTap = candidate
         pendingWaitFrames = 0
-        autoPlayStatus = "터치 실행 · ${candidate.direction} · 신뢰도 ${"%.2f".format(candidate.confidence)}"
+        autoPlayStatus = "터치 실행 · 순서 ${candidateId + 1}/${arrows.size} · ${candidate.direction} · 준비 후보 ${readyIds.size}"
         updateNotification(autoPlayStatus)
         accessibility.tap(candidate.x, candidate.y) { success ->
             if (!success) {
