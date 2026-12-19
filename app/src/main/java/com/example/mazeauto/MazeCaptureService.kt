@@ -315,7 +315,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             if (gridRebuildPending) {
                 if (gridRebuildTapSent) {
                     // Wait for the newly generated grid to become visible.
-                    if (hasVisibleGrid(bitmap)) {
+                    if (hasVisibleGrid(bitmap, boardRect)) {
                         gridRebuildPending = false
                         gridMissingFrames = 0
                         gridRebuildTapSent = false
@@ -330,7 +330,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                 // Do not mistake the short animation delay after a removal for
                 // a missing grid. Require two consecutive grid-free frames.
-                if (hasVisibleGrid(bitmap)) {
+                if (hasVisibleGrid(bitmap, boardRect)) {
                     gridMissingFrames = 0
                     return
                 }
@@ -597,12 +597,23 @@ updateNotification("화면 캡처가 시작되었습니다.")
         return Pair((minX + maxX) / 2f, (minY + maxY) / 2f)
     }
 
-    private fun hasVisibleGrid(bitmap: Bitmap): Boolean {
-        val rowHits = IntArray(bitmap.height)
-        val colHits = IntArray(bitmap.width)
-        for (y in 0 until bitmap.height step 2) {
-            for (x in 0 until bitmap.width step 2) {
-                val color = bitmap.getPixel(x, y)
+    private fun hasVisibleGrid(bitmap: Bitmap, board: Rect): Boolean {
+        // Grid artwork exists only inside the maze board. Avoid scanning the
+        // status bar, controls and floating overlay on every captured frame.
+        val left = board.x.coerceIn(0, bitmap.width)
+        val top = board.y.coerceIn(0, bitmap.height)
+        val width = board.width.coerceAtMost(bitmap.width - left)
+        val height = board.height.coerceAtMost(bitmap.height - top)
+        if (width <= 0 || height <= 0) return false
+
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, left, top, width, height)
+        val rowHits = IntArray(height)
+        val colHits = IntArray(width)
+        for (y in 0 until height step 2) {
+            val rowOffset = y * width
+            for (x in 0 until width step 2) {
+                val color = pixels[rowOffset + x]
                 val r = android.graphics.Color.red(color)
                 val g = android.graphics.Color.green(color)
                 val b = android.graphics.Color.blue(color)
@@ -613,8 +624,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
             }
         }
-        val activeRows = rowHits.count { it >= bitmap.width * 0.035f }
-        val activeCols = colHits.count { it >= bitmap.height * 0.035f }
+        val activeRows = rowHits.count { it >= width * 0.035f }
+        val activeCols = colHits.count { it >= height * 0.035f }
         return activeRows >= 4 && activeCols >= 4
     }
 
