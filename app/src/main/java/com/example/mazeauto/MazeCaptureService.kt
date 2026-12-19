@@ -500,7 +500,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val red = Color.red(color)
             val green = Color.green(color)
             val blue = Color.blue(color)
-            red < 85 && green < 85 && blue < 115
+            val darkArrow = red < 85 && green < 85 && blue < 115
+            // A tapped arrow may turn red while remaining on the board.
+            // Count that as still present, not as a successful removal.
+            val selectedRedArrow = red > 145 &&
+                red > green * 1.35 &&
+                red > blue * 1.25 &&
+                green < 145 &&
+                blue < 155
+            darkArrow || selectedRedArrow
         }
     }
 
