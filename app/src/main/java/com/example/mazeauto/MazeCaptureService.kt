@@ -54,6 +54,10 @@ class MazeCaptureService : Service() {
     private var disappearedGridPixels = 0
     private var gridAnalysisEnabled = false
     private var currentAnalysisStartedAt = 0L
+    private var hashTapInProgress = false
+    private var gridRebuildPending = false
+    private var gridMissingFrames = 0
+    private var gridRebuildTapSent = false
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -266,6 +270,42 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 bounds.height
             )
 
+            if (gridRebuildPending) {
+                if (hasVisibleGrid(bitmap)) {
+                    gridRebuildPending = false
+                    gridMissingFrames = 0
+                    gridRebuildTapSent = false
+                    stableFrames = 0
+                    previousStableArrows = emptyList()
+                    previousDarkMask = null
+                    autoPlayStatus = "격자 재생성 확인 · 화살표 분석 재개"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
+
+                gridMissingFrames++
+                if (gridMissingFrames >= 2 && !gridRebuildTapSent && !hashTapInProgress) {
+                    val center = findHashButtonCenter(bitmap)
+                    val service = MazeAccessibilityService.instance
+                    if (center != null && service != null) {
+                        gridRebuildTapSent = true
+                        hashTapInProgress = true
+                        autoPlayStatus = "화살촉 제거 후 격자 사라짐 · # 버튼 재생성"
+                        updateNotification(autoPlayStatus)
+                        service.tap(center.first, center.second) { success ->
+                            hashTapInProgress = false
+                            if (!success) gridRebuildTapSent = false
+                            autoPlayStatus = if (success) "격자 재생성 확인 중" else "격자 재생성 터치 실패 · 재시도"
+                            updateNotification(autoPlayStatus)
+                        }
+                    } else {
+                        autoPlayStatus = "격자 재생성 대기 · # 버튼 탐색 중"
+                        updateNotification(autoPlayStatus)
+                    }
+                }
+                return
+            }
+
             currentAnalysisStartedAt = System.currentTimeMillis()
             val arrows = arrowVision.detect(bitmap, boardRect)
             val pathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
@@ -379,11 +419,30 @@ updateNotification("화면 캡처가 시작되었습니다.")
             zoomWaitFrames++
             if (zoomWaitFrames < 3) return
 
-            // The user creates the grid manually. Never tap the # control.
-            gridTapSent = true
-            gridWaitFrames = 0
-            autoPlayStatus = "화면 맞춤 완료 · # 버튼을 직접 눌러 격자를 생성하세요"
-            updateNotification(autoPlayStatus)
+            // Automatically create the grid after the board has been fitted.
+            val hashCenter = findHashButtonCenter(bitmap)
+            val accessibility = MazeAccessibilityService.instance
+            if (hashCenter == null || accessibility == null) {
+                autoPlayStatus = "격자 버튼 탐색 중 · 화면 오른쪽 아래 확인"
+                updateNotification(autoPlayStatus)
+                return
+            }
+            if (!hashTapInProgress) {
+                hashTapInProgress = true
+                autoPlayStatus = "# 격자 버튼 자동 클릭"
+                updateNotification(autoPlayStatus)
+                accessibility.tap(hashCenter.first, hashCenter.second) { success ->
+                    hashTapInProgress = false
+                    if (success) {
+                        gridTapSent = true
+                        gridWaitFrames = 0
+                        autoPlayStatus = "격자 생성 확인 중"
+                    } else {
+                        autoPlayStatus = "격자 버튼 터치 실패 · 재시도 대기"
+                    }
+                    updateNotification(autoPlayStatus)
+                }
+            }
             return
         }
 
@@ -554,7 +613,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 pendingWaitFrames = 0
                 stableFrames = 0
                 previousStableArrows = emptyList()
-                autoPlayStatus = "화살표 제거 확인 · 다음 화면 분석 중"
+                gridRebuildPending = true
+                gridMissingFrames = 0
+                gridRebuildTapSent = false
+                autoPlayStatus = "화살표 제거 확인 · 격자 재생성 대기"
                 updateNotification(autoPlayStatus)
                 return
             }
