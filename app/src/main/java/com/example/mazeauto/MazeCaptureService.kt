@@ -798,19 +798,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        // The lavender guide grid is not the arrow's exit path. Pixel-ray
-        // checks against that grid rejected all candidates. Use the blocker
-        // graph: an arrow is ready only when no remaining arrow blocks it.
-        val blockersByArrow = dependencies
-            .groupBy({ it.blockedArrowId }, { it.blockerArrowId })
-        val readyIds = arrows.indices.filter { id ->
-            blockersByArrow[id].orEmpty().isEmpty()
-        }
-        val candidateId = readyIds.firstOrNull()
-        val candidate = candidateId?.let { arrows.getOrNull(it) }
+        // TrackAnalyzer now tests the straight exit lane against actual
+        // dark maze strokes, not the decorative lavender guide grid.
+        val clearCount = pathChecks.count { it.clear == true }
+        val blockedCount = pathChecks.count { it.clear == false }
+        val candidate = pathChecks
+            .filter { it.clear == true && it.arrow.confidence >= 0.72 }
+            .maxByOrNull { it.arrow.confidence }
+            ?.arrow
 
         if (candidate == null) {
-            autoPlayStatus = "제거 가능 화살촉 없음 · 대기 ${arrows.size} · 관계 ${dependencies.size}"
+            autoPlayStatus = "클릭 후보 없음 · 통과 $clearCount / 차단 $blockedCount"
             updateNotification(autoPlayStatus)
             return
         }
