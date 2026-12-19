@@ -47,6 +47,10 @@ class MazeCaptureService : Service() {
     private var zoomGestureSent = false
     private var zoomWaitFrames = 0
     private var lastAnalysisAt = 0L
+    private var previousDarkMask: ByteArray? = null
+    private var previousMaskWidth = 0
+    private var previousMaskHeight = 0
+    private var disappearedGridPixels = 0
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -279,7 +283,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
             val solution = MazeSolver.solve(nodes, dependencies)
 
-            processAutoPlay(arrows, dependencies, pathChecks)
+            disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -399,12 +403,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
         if (hasVisibleGrid(bitmap)) {
             gridActivationInProgress = false
             gridTapSent = false
-            autoPlayEnabled = true
+            autoPlayEnabled = false
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
             pendingWaitFrames = 0
-            autoPlayStatus = "격자 확인 완료 · 새 화면 캡처 분석 시작"
+            previousDarkMask = null
+            previousMaskWidth = 0
+            previousMaskHeight = 0
+            autoPlayStatus = "격자 확인 완료 · 격자선 변화 분석 시작 (자동 클릭 꺼짐)"
             updateNotification(autoPlayStatus)
             return
         }
@@ -414,6 +421,32 @@ updateNotification("화면 캡처가 시작되었습니다.")
             autoPlayStatus = "격자 확인 실패 · # 버튼 상태를 확인하세요"
             updateNotification(autoPlayStatus)
         }
+    }
+
+    // Compare successive maze masks. A decrease in dark maze-stroke pixels
+    // is reported as a possible disappearing path; it never triggers a tap.
+    private fun countDisappearedMazePixels(bitmap: Bitmap, bounds: MazeBoardBounds): Int {
+        if (bounds.width <= 0 || bounds.height <= 0) return 0
+        val mask = ByteArray(bounds.width * bounds.height)
+        var index = 0
+        for (y in bounds.top until bounds.bottom) {
+            for (x in bounds.left until bounds.right) {
+                val color = bitmap.getPixel(x, y)
+                val r = Color.red(color)
+                val g = Color.green(color)
+                val b = Color.blue(color)
+                mask[index++] = if (r < 125 && g < 125 && b < 165) 1 else 0
+            }
+        }
+        val previous = previousDarkMask
+        var disappeared = 0
+        if (previous != null && previousMaskWidth == bounds.width && previousMaskHeight == bounds.height) {
+            for (i in mask.indices) if (previous[i].toInt() == 1 && mask[i].toInt() == 0) disappeared++
+        }
+        previousDarkMask = mask
+        previousMaskWidth = bounds.width
+        previousMaskHeight = bounds.height
+        return disappeared
     }
 
     private fun findHashButtonCenter(bitmap: Bitmap): Pair<Float, Float>? {
