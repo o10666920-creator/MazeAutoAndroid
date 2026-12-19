@@ -345,7 +345,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         gridMissingFrames = 0
                     } else {
                         pendingWaitFrames++
-                        if (pendingWaitFrames >= 8) {
+                        if (pendingWaitFrames >= 4) {
                             autoPlayEnabled = false
                             pendingTap = null
                             gridRebuildPending = false
@@ -369,7 +369,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         updateNotification(autoPlayStatus)
                     } else {
                         gridRebuildWaitFrames++
-                        if (gridRebuildWaitFrames >= 8) {
+                        if (gridRebuildWaitFrames >= 4) {
                             gridRebuildTapSent = false
                             gridRebuildWaitFrames = 0
                             gridRebuildRetryCount++
@@ -395,7 +395,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // Do not deadlock waiting for a disappearance that never
                     // happens: after a short grace period, retire the tapped
                     // cached arrow and continue using the original detection.
-                    if (gridRebuildWaitFrames >= 5) {
+                    if (gridRebuildWaitFrames >= 2) {
                         gridRebuildPending = false
                         gridRebuildWaitFrames = 0
                         autoPlayStatus = "격자 유지 · 저장된 화살표 좌표로 계속"
@@ -406,7 +406,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                 gridRebuildWaitFrames = 0
                 gridMissingFrames++
-                if (gridMissingFrames >= 2 && !hashTapInProgress) {
+                if (gridMissingFrames >= 1 && !hashTapInProgress) {
                     val center = findHashButtonCenter(bitmap)
                     val service = MazeAccessibilityService.instance
                     if (center != null && service != null) {
@@ -563,15 +563,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     ) <= 24.0
             }
             cachedArrows = remaining
-            cachedDependencies = TrackAnalyzer.findDependencies(
-                remaining.mapIndexed { index, arrow ->
-                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
-                },
-                MazeFramePipeline.lastBoardBounds?.width ?: 0,
-                MazeFramePipeline.lastBoardBounds?.height ?: 0
-            )
+            // The original dependency plan is retained for diagnostics.
+            // Autoplay uses fresh pixel-ray checks; rebuilding the O(n²)
+            // dependency graph after every tap only burns the 90s budget.
             cachedPathChecks = emptyList()
-            cachedSolution = null
             pathRefreshNeeded = true
             removedArrowCount++
             currentArrowCount = remaining.size
