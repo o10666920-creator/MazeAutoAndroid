@@ -48,6 +48,7 @@ class MazeCaptureService : Service() {
     private var previousStableArrows: List<DetectedArrow> = emptyList()
     private var pendingTap: DetectedArrow? = null
     private var pendingWaitFrames = 0
+    private var pendingArrowInkBefore = 0
     private var autoPlayStatus = "자동 클릭 꺼짐"
     private var gridActivationInProgress = false
     private var gridTapSent = false
@@ -319,10 +320,44 @@ updateNotification("화면 캡처가 시작되었습니다.")
             )
 
             if (gridRebuildPending) {
+                // Android gesture completion is not game-level success.
+                // Confirm disappearance of the actual arrowhead pixels first.
+                val tappedArrow = pendingTap
+                if (tappedArrow != null) {
+                    val inkAfter = countArrowHeadInk(bitmap, tappedArrow, bounds)
+                    val requiredDrop = maxOf(4, pendingArrowInkBefore / 3)
+                    val actuallyDisappeared = pendingArrowInkBefore >= 8 &&
+                        inkAfter <= pendingArrowInkBefore - requiredDrop
+                    if (actuallyDisappeared) {
+                        finishCachedArrowRemoval("실제 화살촉 사라짐 확인 · 제거 $removedArrowCount/$initialArrowCount")
+                        // Preserve the optional grid rebuild step, but only
+                        // after the arrow itself has visibly disappeared.
+                        gridRebuildPending = true
+                        gridRebuildWaitFrames = 0
+                        gridMissingFrames = 0
+                    } else {
+                        pendingWaitFrames++
+                        if (pendingWaitFrames >= 8) {
+                            autoPlayEnabled = false
+                            pendingTap = null
+                            gridRebuildPending = false
+                            pendingWaitFrames = 0
+                            autoPlayStatus = "제거 미확인 · 터치만 전달됨 · 완료 수 미증가 (잉크 $pendingArrowInkBefore→$inkAfter)"
+                            updateNotification(autoPlayStatus)
+                        }
+                        return
+                    }
+                }
+
                 if (gridRebuildTapSent) {
                     // Wait for the newly generated grid to become visible.
                     if (hasVisibleGrid(bitmap, boardRect)) {
-                        finishCachedArrowRemoval("격자 재생성 확인 · 저장된 화살표 좌표 재사용")
+                        gridRebuildPending = false
+                        gridMissingFrames = 0
+                        gridRebuildWaitFrames = 0
+                        gridRebuildTapSent = false
+                        autoPlayStatus = "격자 재생성 확인 · 저장된 화살표 좌표 재사용"
+                        updateNotification(autoPlayStatus)
                     }
                     return
                 }
@@ -335,7 +370,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // happens: after a short grace period, retire the tapped
                     // cached arrow and continue using the original detection.
                     if (gridRebuildWaitFrames >= 5) {
-                        finishCachedArrowRemoval("격자 유지 확인 · 저장된 화살표 좌표로 계속")
+                        gridRebuildPending = false
+                        gridRebuildWaitFrames = 0
+                        autoPlayStatus = "격자 유지 · 저장된 화살표 좌표로 계속"
+                        updateNotification(autoPlayStatus)
                     }
                     return
                 }
@@ -412,7 +450,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             }
 
             disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
-            if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks)
+            if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks, bitmap, bounds)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
             } else {
@@ -441,6 +479,30 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+
+    private fun countArrowHeadInk(
+        bitmap: Bitmap,
+        arrow: DetectedArrow,
+        bounds: MazeBoardBounds
+    ): Int {
+        if (bitmap.isRecycled || bounds.width <= 0) return 0
+        val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
+        val radius = (9f * scale).toInt().coerceAtLeast(5)
+        val left = (arrow.x.toInt() - radius).coerceIn(0, bitmap.width - 1)
+        val top = (arrow.y.toInt() - radius).coerceIn(0, bitmap.height - 1)
+        val right = (arrow.x.toInt() + radius).coerceIn(left + 1, bitmap.width)
+        val bottom = (arrow.y.toInt() + radius).coerceIn(top + 1, bitmap.height)
+        val width = right - left
+        val height = bottom - top
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, left, top, width, height)
+        return pixels.count { color ->
+            val red = Color.red(color)
+            val green = Color.green(color)
+            val blue = Color.blue(color)
+            red < 85 && green < 85 && blue < 115
+        }
+    }
 
     private fun finishCachedArrowRemoval(status: String) {
         val removed = pendingTap
@@ -690,7 +752,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
     private fun processAutoPlay(
         arrows: List<DetectedArrow>,
         dependencies: List<ArrowDependency>,
-        pathChecks: List<TrackAnalyzer.PathCheck>
+        pathChecks: List<TrackAnalyzer.PathCheck>,
+        bitmap: Bitmap,
+        bounds: MazeBoardBounds
     ) {
         if (!autoPlayEnabled) return
 
@@ -813,24 +877,31 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        val elapsedMs = System.currentTimeMillis() - currentAnalysisStartedAt
+        pendingArrowInkBefore = countArrowHeadInk(bitmap, candidate, bounds)
+        if (pendingArrowInkBefore < 8) {
+            autoPlayEnabled = false
+            autoPlayStatus = "제거 검증 기준 부족 · 화살촉 픽셀 확인 실패 · 클릭 중단"
+            updateNotification(autoPlayStatus)
+            return
+        }
         pendingTap = candidate
         pendingWaitFrames = 0
-        autoPlayStatus = "터치 실행 · 순서 ${candidateId + 1}/${arrows.size} · ${candidate.direction} · 준비 후보 ${readyIds.size}"
+        gridRebuildPending = true
+        gridMissingFrames = 0
+        gridRebuildWaitFrames = 0
+        gridRebuildTapSent = false
+        autoPlayStatus = "화살촉 터치 · 실제 사라짐 검증 중 · 기준 픽셀 $pendingArrowInkBefore"
         updateNotification(autoPlayStatus)
         accessibility.tap(candidate.x, candidate.y) { success ->
             if (!success) {
                 autoPlayEnabled = false
                 pendingTap = null
+                gridRebuildPending = false
+                pendingArrowInkBefore = 0
                 autoPlayStatus = "자동 클릭 안전 중단 · 터치 동작 실패"
                 updateNotification(autoPlayStatus)
             } else {
-                // Wait for the game's grid-disappear/rebuild transition as
-                // the removal signal; do not run another full-board detector.
-                gridRebuildPending = true
-                gridMissingFrames = 0
-                gridRebuildTapSent = false
-                autoPlayStatus = "화살표 터치 완료 · 격자 변화로 제거 확인 대기"
+                autoPlayStatus = "터치 전달 완료 · 실제 화살촉 사라짐 확인 중"
                 updateNotification(autoPlayStatus)
             }
         }
@@ -1082,7 +1153,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         overlayToggleButton?.text = if (running) "자동클릭 정지" else "자동클릭 시작"
         status.visibility = View.VISIBLE
         val stageElapsed = if (stageStartedAt > 0L) System.currentTimeMillis() - stageStartedAt else 0L
-        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(20.0)
+        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(90.0)
         status.text = if (overlayCollapsed) {
             "${if (running) "실행 중" else "대기"} · 제거 $removedArrowCount/$initialArrowCount · 단계 ${"%.1f".format(stageSeconds)}/90초 · 분석 ${lastAnalysisDurationMs}ms"
         } else {
