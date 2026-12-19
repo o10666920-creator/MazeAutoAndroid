@@ -24,6 +24,19 @@ class MainActivity : Activity() {
             text = "접근성 설정 열기"
             setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         }
+        val overlayPermission = Button(this).apply {
+            text = "화면 위 진행창 권한 설정"
+            setOnClickListener {
+                if (android.os.Build.VERSION.SDK_INT >= 23 &&
+                    !Settings.canDrawOverlays(this@MainActivity)) {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")
+                    )
+                    startActivity(intent)
+                }
+            }
+        }
         val capture = Button(this).apply {
             text = "화면 캡처 권한 요청"
             setOnClickListener {
@@ -55,6 +68,7 @@ class MainActivity : Activity() {
             setPadding(24, 24, 24, 24)
             addView(title)
             addView(accessibility)
+            addView(overlayPermission)
             addView(capture)
             addView(autoplay)
             addView(stopAutoplay)
