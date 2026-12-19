@@ -70,7 +70,7 @@ object MazeFramePipeline {
                     candidateBounds = detected
                     candidateStableFrames = 1
                 }
-                if (candidateStableFrames >= 3) lastBoardBounds = candidateBounds
+                if (candidateStableFrames >= 8) lastBoardBounds = candidateBounds
             }
         }
         frameCount.incrementAndGet()
@@ -100,7 +100,7 @@ object MazeFramePipeline {
         var darkSamples = 0
 
         // Ignore header, screen-edge overlays, recorder handle and bottom UI.
-        val minX = (width * 0.04f).toInt()
+        val minX = (width * 0.06f).toInt()
         val maxX = (width * 0.97f).toInt()
         val minY = (height * 0.18f).toInt()
         val maxY = (height * 0.985f).toInt()
