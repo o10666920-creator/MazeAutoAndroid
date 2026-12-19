@@ -86,8 +86,8 @@ object MazeFramePipeline {
     }
 
     private fun isSimilar(a: MazeBoardBounds, b: MazeBoardBounds, width: Int, height: Int): Boolean {
-        val xTolerance = max(18, width * 0.07f).toInt()
-        val yTolerance = max(18, height * 0.07f).toInt()
+        val xTolerance = max(18f, width * 0.07f).toInt()
+        val yTolerance = max(18f, height * 0.07f).toInt()
         return abs(a.left - b.left) <= xTolerance &&
             abs(a.right - b.right) <= xTolerance &&
             abs(a.top - b.top) <= yTolerance &&
