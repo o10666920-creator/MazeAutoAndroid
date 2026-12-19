@@ -47,6 +47,7 @@ class MazeCaptureService : Service() {
     private var zoomGestureSent = false
     private var zoomWaitFrames = 0
     private var lastAnalysisAt = 0L
+    private var lastPipelineFrameAt = 0L
     private var previousDarkMask: ByteArray? = null
     private var previousMaskWidth = 0
     private var previousMaskHeight = 0
@@ -187,15 +188,21 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     ?: return@setOnImageAvailableListener
 
                 try {
-                    MazeFramePipeline.onFrame(image)
+                    // Process at most 30 captured frames per second. The game
+                    // animation remains smooth, while avoiding a full-screen pixel
+                    // conversion and board scan on every high-refresh display frame.
+                    val now = System.currentTimeMillis()
+                    if (now - lastPipelineFrameAt >= 33L) {
+                        lastPipelineFrameAt = now
+                        MazeFramePipeline.onFrame(image)
+                    }
 
                     val count = MazeFramePipeline.framesReceived()
 
-                    // 자동 클릭 중에는 프레임을 자주 확인해 안정화/제거 검증이
-                    // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
-                    val now = System.currentTimeMillis()
+                    // 80ms is responsive enough for arrow removal while preventing
+                    // repeated OpenCV template scans on nearly identical frames.
                     if (gridActivationInProgress ||
-                        (gridAnalysisEnabled && now - lastAnalysisAt >= 3L) ||
+                        (gridAnalysisEnabled && now - lastAnalysisAt >= 80L) ||
                         (!gridAnalysisEnabled && !gridActivationInProgress && count == 1L)) {
                         lastAnalysisAt = now
                         analyzeAndNotify(count)
