@@ -51,6 +51,7 @@ class MazeCaptureService : Service() {
     private var previousMaskWidth = 0
     private var previousMaskHeight = 0
     private var disappearedGridPixels = 0
+    private var gridAnalysisEnabled = false
 
     private val projectionCallback =
         object : MediaProjection.Callback() {
@@ -73,6 +74,7 @@ class MazeCaptureService : Service() {
                 return START_NOT_STICKY
             }
             autoPlayEnabled = false
+            gridAnalysisEnabled = false
             gridActivationInProgress = true
             debugImageSaved = false
             gridTapSent = false
@@ -91,6 +93,7 @@ class MazeCaptureService : Service() {
         if (intent?.action == ACTION_AUTOPLAY_OFF) {
             autoPlayEnabled = false
             gridActivationInProgress = false
+            gridAnalysisEnabled = false
             gridTapSent = false
             pendingTap = null
             stableFrames = 0
@@ -191,9 +194,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // 30프레임마다 한 번만 실행되는 문제를 방지합니다.
                     val now = System.currentTimeMillis()
                     if (gridActivationInProgress ||
-                        (autoPlayEnabled && now - lastAnalysisAt >= 3L) ||
-                        (!autoPlayEnabled && count == 1L) ||
-                        (!autoPlayEnabled && count % 30L == 0L)) {
+                        (gridAnalysisEnabled && now - lastAnalysisAt >= 3L) ||
+                        (!gridAnalysisEnabled && !gridActivationInProgress && count == 1L)) {
                         lastAnalysisAt = now
                         analyzeAndNotify(count)
                     }
@@ -367,36 +369,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
             zoomWaitFrames++
             if (zoomWaitFrames < 3) return
 
-            val center = findHashButtonCenter(bitmap)
-            if (center == null) {
-                autoPlayStatus = "격자 버튼 탐색 중 · 화면 오른쪽 아래 확인"
-                if (frameCount % 15L == 0L) updateNotification(autoPlayStatus)
-                return
-            }
-            val accessibility = MazeAccessibilityService.instance
-            if (accessibility == null) {
-                gridActivationInProgress = false
-                autoPlayEnabled = false
-                autoPlayStatus = "격자 버튼 자동 터치 실패 · 접근성 서비스 연결 필요"
-                updateNotification(autoPlayStatus)
-                return
-            }
+            // The user creates the grid manually. Never tap the # control.
             gridTapSent = true
-            autoPlayStatus = "화면 축소 완료 · # 격자 버튼 터치"
+            gridWaitFrames = 0
+            autoPlayStatus = "화면 맞춤 완료 · # 버튼을 직접 눌러 격자를 생성하세요"
             updateNotification(autoPlayStatus)
-            accessibility.tap(center.first, center.second) { success ->
-                if (!success) {
-                    gridActivationInProgress = false
-                    autoPlayEnabled = false
-                    gridTapSent = false
-                    autoPlayStatus = "격자 버튼 터치 실패 · 다시 시작하세요"
-                    updateNotification(autoPlayStatus)
-                } else {
-                    gridWaitFrames = 0
-                    autoPlayStatus = "격자 표시 확인 중"
-                    updateNotification(autoPlayStatus)
-                }
-            }
             return
         }
 
@@ -405,6 +382,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             gridActivationInProgress = false
             gridTapSent = false
             autoPlayEnabled = false
+            gridAnalysisEnabled = true
             stableFrames = 0
             previousStableArrows = emptyList()
             pendingTap = null
@@ -416,10 +394,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
             updateNotification(autoPlayStatus)
             return
         }
-        if (gridWaitFrames >= 24) {
+        if (gridWaitFrames >= 1800) {
             gridActivationInProgress = false
             autoPlayEnabled = false
-            autoPlayStatus = "격자 확인 실패 · # 버튼 상태를 확인하세요"
+            gridAnalysisEnabled = false
+            autoPlayStatus = "격자 확인 시간 초과 · # 버튼을 직접 눌러주세요"
             updateNotification(autoPlayStatus)
         }
     }
