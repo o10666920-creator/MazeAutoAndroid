@@ -74,6 +74,7 @@ class MazeCaptureService : Service() {
     private var gridRebuildTapSent = false
     private var gridRebuildRetryCount = 0
     private var cachedPathChecks: List<TrackAnalyzer.PathCheck> = emptyList()
+    private var cachedSolution: SolveResult? = null
     private var pathRefreshNeeded = true
     private var overlayWindowManager: WindowManager? = null
     private var overlayView: LinearLayout? = null
@@ -124,6 +125,7 @@ class MazeCaptureService : Service() {
             cachedArrows = null
             cachedDependencies = emptyList()
             cachedPathChecks = emptyList()
+            cachedSolution = null
             pathRefreshNeeded = true
             gridRebuildRetryCount = 0
             stageStartedAt = 0L
@@ -449,10 +451,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 dependencies = cachedDependencies
             }
             currentArrowCount = arrows.size
-            // Recompute ray paths only after an actual arrow removal.
-            // Repeating a full-board scan every 80ms wastes the stage budget.
-            if (pathRefreshNeeded || cachedPathChecks.isEmpty()) {
+            // Recompute ray paths and the dependency solution only after an
+            // actual arrow removal. Repeating board-wide scans every frame
+            // wastes the stage budget without changing the answer.
+            val refreshPathsNow = pathRefreshNeeded || cachedPathChecks.isEmpty()
+            if (refreshPathsNow) {
                 cachedPathChecks = TrackAnalyzer.analyzePaths(arrows, bitmap, bounds)
+                val nodes = arrows.mapIndexed { index, arrow ->
+                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                }
+                cachedSolution = MazeSolver.solve(nodes, dependencies)
+                disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
                 pathRefreshNeeded = false
             }
             val pathChecks = cachedPathChecks
@@ -465,10 +474,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val down = arrows.count { it.direction == Direction.DOWN }
             val left = arrows.count { it.direction == Direction.LEFT }
 
-            val nodes = arrows.mapIndexed { index, arrow ->
-                ArrowNode(index, arrow.x, arrow.y, arrow.direction)
-            }
-            val solution = MazeSolver.solve(nodes, dependencies)
+            val solution = cachedSolution ?: MazeSolver.solve(
+                arrows.mapIndexed { index, arrow ->
+                    ArrowNode(index, arrow.x, arrow.y, arrow.direction)
+                },
+                dependencies
+            ).also { cachedSolution = it }
 
             lastAnalysisDurationMs = System.currentTimeMillis() - analysisStartedAt
             // A slow but completed analysis is still useful. Discarding it
@@ -479,7 +490,6 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 updateNotification(autoPlayStatus)
             }
 
-            disappearedGridPixels = countDisappearedMazePixels(bitmap, bounds)
             if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks, bitmap, bounds)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
                 "없음"
@@ -561,6 +571,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 MazeFramePipeline.lastBoardBounds?.height ?: 0
             )
             cachedPathChecks = emptyList()
+            cachedSolution = null
             pathRefreshNeeded = true
             removedArrowCount++
             currentArrowCount = remaining.size
