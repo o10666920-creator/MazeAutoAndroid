@@ -484,13 +484,28 @@ updateNotification("화면 캡처가 시작되었습니다.")
             ).also { cachedSolution = it }
 
             lastAnalysisDurationMs = System.currentTimeMillis() - analysisStartedAt
-            // A slow but completed analysis is still useful. Discarding it
-            // caused the same expensive full-board scan to run again forever.
-            // Reuse this result; refresh analysis after an actual board change.
+            // A result taking more than five seconds may already describe a
+            // stale board. Discard it and let the next ImageReader callback
+            // supply a fresh frame. Stop after three consecutive slow scans
+            // rather than looping indefinitely on an unsupported board layout.
             if (lastAnalysisDurationMs > 5_000L) {
-                autoPlayStatus = "분석 완료 · ${lastAnalysisDurationMs / 1000.0}s · 결과 재사용"
+                analysisRetryCount++
+                cachedArrows = null
+                cachedDependencies = emptyList()
+                cachedPathChecks = emptyList()
+                cachedSolution = null
+                pathRefreshNeeded = true
+                if (analysisRetryCount >= 3) {
+                    autoPlayEnabled = false
+                    gridAnalysisEnabled = false
+                    autoPlayStatus = "분석 5초 초과 3회 · 최신 화면 재분석 실패 · 안전 중단"
+                } else {
+                    autoPlayStatus = "분석 5초 초과 · 최신 화면 재캡처 후 재분석 ${analysisRetryCount}/3"
+                }
                 updateNotification(autoPlayStatus)
+                return
             }
+            analysisRetryCount = 0
 
             if (gridAnalysisEnabled) processAutoPlay(arrows, dependencies, pathChecks, bitmap, bounds, solution)
             val orderText = if (solution.orderedArrowIds.isEmpty()) {
