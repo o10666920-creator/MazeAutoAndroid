@@ -353,7 +353,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         gridMissingFrames = 0
                     } else {
                         pendingWaitFrames++
-                        if (pendingWaitFrames >= 4) {
+                        if (pendingWaitFrames >= 3) {
                             val inkBefore = pendingArrowInkBefore
                             // Gesture dispatch is not proof of game-level removal.
                             // Discard cached vision/path data and retry once from a fresh frame.
@@ -395,7 +395,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         updateNotification(autoPlayStatus)
                     } else {
                         gridRebuildWaitFrames++
-                        if (gridRebuildWaitFrames >= 4) {
+                        if (gridRebuildWaitFrames >= 2) {
                             gridRebuildTapSent = false
                             gridRebuildWaitFrames = 0
                             gridRebuildRetryCount++
@@ -421,7 +421,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // Do not deadlock waiting for a disappearance that never
                     // happens: after a short grace period, retire the tapped
                     // cached arrow and continue using the original detection.
-                    if (gridRebuildWaitFrames >= 2) {
+                    if (gridRebuildWaitFrames >= 1) {
                         gridRebuildPending = false
                         gridRebuildWaitFrames = 0
                         autoPlayStatus = "격자 유지 · 저장된 화살표 좌표로 계속"
@@ -949,7 +949,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
             pendingWaitFrames++
-            if (pendingWaitFrames >= 3) {
+            if (pendingWaitFrames >= 2) {
                 autoPlayEnabled = false
                 pendingTap = null
                 autoPlayStatus = "자동 클릭 안전 중단 · 누른 화살표가 사라지지 않음"
