@@ -850,11 +850,14 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
         // Require long, line-like strokes in both axes. Isolated guide
         // dots and pale UI pixels must not be mistaken for a rebuilt grid.
-        val rowThreshold = (width * 0.025f).toInt().coerceAtLeast(8)
-        val colThreshold = (height * 0.025f).toInt().coerceAtLeast(8)
+        // Require several independent guide lines on BOTH axes.
+        // Two pale UI edges can otherwise satisfy the old loose check and
+        // falsely report that the grid exists when the # button did nothing.
+        val rowThreshold = (width * 0.035f).toInt().coerceAtLeast(10)
+        val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
         val activeRows = rowHits.count { it >= rowThreshold }
         val activeCols = colHits.count { it >= colThreshold }
-        return totalHits >= 120 && activeRows >= 2 && activeCols >= 2
+        return totalHits >= 260 && activeRows >= 4 && activeCols >= 4
     }
 
     private fun processAutoPlay(
