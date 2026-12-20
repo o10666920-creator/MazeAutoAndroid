@@ -674,13 +674,27 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
                 val cx = (bounds.left + bounds.right) / 2f
                 val cy = (bounds.top + bounds.bottom) / 2f
-                // Strong inward pinch for the largest practical zoom-out
-                // supported by the game, centered on the detected board.
-                val span = minOf(bounds.width, bounds.height) * 0.92f
+                // Capture pixels and accessibility gestures can use different
+                // coordinate spaces on foldables or scaled displays. Map both
+                // the pinch center and span into real display coordinates.
+                val centerDisplay = mapCapturePointToDisplay(
+                    cx, cy, bitmap.width, bitmap.height
+                )
+                if (centerDisplay == null) {
+                    gridActivationInProgress = false
+                    autoPlayStatus = "화면 축소 실패 · 캡처/화면 좌표 변환 불가"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
+                val scaleX = displayWidthPixels.toFloat() / bitmap.width.toFloat()
+                val scaleY = displayHeightPixels.toFloat() / bitmap.height.toFloat()
+                val span = minOf(bounds.width * scaleX, bounds.height * scaleY) * 0.92f
                 zoomGestureSent = true
-                autoPlayStatus = "미로판 전체 맞춤 · 핀치 줌아웃 실행"
+                autoPlayStatus = "미로판 전체 맞춤 · 화면 좌표 변환 후 핀치 실행"
                 updateNotification(autoPlayStatus)
-                accessibility.pinchZoomOut(cx, cy, span, span * 0.18f) { success ->
+                accessibility.pinchZoomOut(
+                    centerDisplay.first, centerDisplay.second, span, span * 0.18f
+                ) { success ->
                     // Zoom can move/resize the puzzle. Discard the pre-zoom
                     // bounds and reacquire them from three stable post-zoom frames.
                     MazeFramePipeline.resetBoardBounds()
@@ -708,10 +722,18 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
             if (!hashTapInProgress) {
+                val hashDisplay = mapCapturePointToDisplay(
+                    hashCenter.first, hashCenter.second, bitmap.width, bitmap.height
+                )
+                if (hashDisplay == null) {
+                    autoPlayStatus = "격자 버튼 터치 실패 · 화면 좌표 변환 불가"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
                 hashTapInProgress = true
-                autoPlayStatus = "# 격자 버튼 자동 클릭"
+                autoPlayStatus = "# 격자 버튼 자동 클릭 · 화면 좌표 보정"
                 updateNotification(autoPlayStatus)
-                accessibility.tap(hashCenter.first, hashCenter.second) { success ->
+                accessibility.tap(hashDisplay.first, hashDisplay.second) { success ->
                     hashTapInProgress = false
                     if (success) {
                         gridTapSent = true
