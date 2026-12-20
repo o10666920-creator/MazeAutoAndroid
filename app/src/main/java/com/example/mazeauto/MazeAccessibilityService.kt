@@ -70,19 +70,22 @@ class MazeAccessibilityService : AccessibilityService() {
         endSpan: Float,
         onResult: ((Boolean) -> Unit)? = null
     ) {
-        val halfStart = startSpan / 2f
-        val halfEnd = endSpan / 2f
+        // Keep both fingers inside the active display and use a slower,
+        // sustained inward pinch. Short gestures were intermittently accepted
+        // by Accessibility but ignored by the game surface.
+        val safeHalfStart = (startSpan / 2f).coerceAtLeast(1f)
+        val safeHalfEnd = (endSpan / 2f).coerceAtLeast(1f)
         val first = Path().apply {
-            moveTo(centerX - halfStart, centerY)
-            lineTo(centerX - halfEnd, centerY)
+            moveTo(centerX - safeHalfStart, centerY)
+            lineTo(centerX - safeHalfEnd, centerY)
         }
         val second = Path().apply {
-            moveTo(centerX + halfStart, centerY)
-            lineTo(centerX + halfEnd, centerY)
+            moveTo(centerX + safeHalfStart, centerY)
+            lineTo(centerX + safeHalfEnd, centerY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(first, 0, 260))
-            .addStroke(GestureDescription.StrokeDescription(second, 0, 260))
+            .addStroke(GestureDescription.StrokeDescription(first, 0, 650))
+            .addStroke(GestureDescription.StrokeDescription(second, 0, 650))
             .build()
         val accepted = dispatchGesture(
             gesture,
