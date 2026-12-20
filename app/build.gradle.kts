@@ -18,6 +18,6 @@ android {
     }
 }
 
-dependencies {
+dependencies {\n    testImplementation("junit:junit:4.13.2")
     implementation("org.opencv:opencv:4.10.0")
 }
