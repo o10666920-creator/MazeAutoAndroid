@@ -354,6 +354,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     } else {
                         pendingWaitFrames++
                         if (pendingWaitFrames >= 4) {
+                            val inkBefore = pendingArrowInkBefore
                             // Gesture dispatch is not proof of game-level removal.
                             // Discard cached vision/path data and retry once from a fresh frame.
                             tapVerificationFailures++
@@ -374,7 +375,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                                 autoPlayStatus = "터치 2회 제거 미확인 · 최신 화면 재분석 후 안전 중단 (잉크 $inkAfter)"
                             } else {
                                 autoPlayEnabled = true
-                                autoPlayStatus = "제거 미확인 · 캐시 폐기 · 최신 화면 재분석 후 1회 재시도 (잉크 $pendingArrowInkBefore→$inkAfter)"
+                                autoPlayStatus = "제거 미확인 · 캐시 폐기 · 최신 화면 재분석 후 1회 재시도 (잉크 $inkBefore→$inkAfter)"
                             }
                             updateNotification(autoPlayStatus)
                         }
@@ -1001,9 +1002,23 @@ updateNotification("화면 캡처가 시작되었습니다.")
             updateNotification(autoPlayStatus)
             return
         }
+        // ArrowVision reports the center of the triangular template box.
+        // The game's hit target is the arrowhead tip, so shift a small,
+        // scale-aware distance in the detected direction before dispatching.
+        val headOffset = (bounds.width / 840f * 16f * 0.34f).coerceIn(3f, 10f)
+        val tapX = when (candidate.direction) {
+            Direction.LEFT -> candidate.x - headOffset
+            Direction.RIGHT -> candidate.x + headOffset
+            else -> candidate.x
+        }
+        val tapY = when (candidate.direction) {
+            Direction.UP -> candidate.y - headOffset
+            Direction.DOWN -> candidate.y + headOffset
+            else -> candidate.y
+        }
         val tapPoint = mapCapturePointToDisplay(
-            candidate.x,
-            candidate.y,
+            tapX,
+            tapY,
             bitmap.width,
             bitmap.height
         )
@@ -1020,7 +1035,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         gridMissingFrames = 0
         gridRebuildWaitFrames = 0
         gridRebuildTapSent = false
-        autoPlayStatus = "화살촉 터치 · 화면 좌표 ${tapPoint.first.toInt()},${tapPoint.second.toInt()} · 실제 제거 검증 중"
+        autoPlayStatus = "화살촉 끝점 터치 · 화면 좌표 ${tapPoint.first.toInt()},${tapPoint.second.toInt()} · 실제 제거 검증 중"
         updateNotification(autoPlayStatus)
         accessibility.tap(tapPoint.first, tapPoint.second) { success ->
             if (!success) {
