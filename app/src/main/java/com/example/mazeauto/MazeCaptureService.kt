@@ -40,6 +40,10 @@ class MazeCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
+    // Accessibility gestures use display coordinates. Keep the exact virtual
+    // display size so captured-frame coordinates can be mapped explicitly.
+    private var displayWidthPixels = 0
+    private var displayHeightPixels = 0
 
     private val arrowVision = ArrowVision()
     private var openCvReady = false
@@ -221,6 +225,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
         (getSystemService(WINDOW_SERVICE) as WindowManager)
             .defaultDisplay.getRealMetrics(metrics)
 
+        displayWidthPixels = metrics.widthPixels
+        displayHeightPixels = metrics.heightPixels
         val density = resources.displayMetrics.densityDpi
 
         reader = ImageReader.newInstance(
@@ -960,15 +966,28 @@ updateNotification("화면 캡처가 시작되었습니다.")
             updateNotification(autoPlayStatus)
             return
         }
+        val tapPoint = mapCapturePointToDisplay(
+            candidate.x,
+            candidate.y,
+            bitmap.width,
+            bitmap.height
+        )
+        if (tapPoint == null) {
+            autoPlayEnabled = false
+            autoPlayStatus = "터치 좌표 변환 실패 · 캡처 ${bitmap.width}×${bitmap.height} / 화면 ${displayWidthPixels}×${displayHeightPixels}"
+            updateNotification(autoPlayStatus)
+            return
+        }
+
         pendingTap = candidate
         pendingWaitFrames = 0
         gridRebuildPending = true
         gridMissingFrames = 0
         gridRebuildWaitFrames = 0
         gridRebuildTapSent = false
-        autoPlayStatus = "화살촉 터치 · 실제 사라짐 검증 중 · 기준 픽셀 $pendingArrowInkBefore"
+        autoPlayStatus = "화살촉 터치 · 화면 좌표 ${tapPoint.first.toInt()},${tapPoint.second.toInt()} · 실제 제거 검증 중"
         updateNotification(autoPlayStatus)
-        accessibility.tap(candidate.x, candidate.y) { success ->
+        accessibility.tap(tapPoint.first, tapPoint.second) { success ->
             if (!success) {
                 autoPlayEnabled = false
                 pendingTap = null
@@ -981,6 +1000,31 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 updateNotification(autoPlayStatus)
             }
         }
+    }
+
+    /**
+     * ArrowVision returns coordinates in the captured bitmap's pixel space.
+     * AccessibilityService.dispatchGesture expects display pixel coordinates.
+     * They normally match, but map explicitly instead of relying on that
+     * assumption (foldable/resolution changes can make them differ).
+     */
+    private fun mapCapturePointToDisplay(
+        x: Float,
+        y: Float,
+        frameWidth: Int,
+        frameHeight: Int
+    ): Pair<Float, Float>? {
+        if (frameWidth <= 0 || frameHeight <= 0 ||
+            displayWidthPixels <= 0 || displayHeightPixels <= 0 ||
+            !x.isFinite() || !y.isFinite()
+        ) return null
+
+        val mappedX = x * displayWidthPixels.toFloat() / frameWidth.toFloat()
+        val mappedY = y * displayHeightPixels.toFloat() / frameHeight.toFloat()
+        if (!mappedX.isFinite() || !mappedY.isFinite()) return null
+
+        return mappedX.coerceIn(0f, (displayWidthPixels - 1).toFloat()) to
+            mappedY.coerceIn(0f, (displayHeightPixels - 1).toFloat())
     }
 
     private fun saveDebugImage(
