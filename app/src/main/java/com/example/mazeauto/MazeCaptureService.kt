@@ -253,10 +253,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
                     val count = MazeFramePipeline.framesReceived()
 
-                    // 80ms is responsive enough for arrow removal while preventing
-                    // repeated OpenCV template scans on nearly identical frames.
+                    // Keep autoplay analysis aligned with the 30fps capture pipeline.
+                    // Full-board arrow detection is cached; path checks refresh only after a confirmed removal.
                     if (gridActivationInProgress ||
-                        (gridAnalysisEnabled && now - lastAnalysisAt >= 80L) ||
+                        (gridAnalysisEnabled && now - lastAnalysisAt >= 33L) ||
                         (!gridAnalysisEnabled && !gridActivationInProgress && count == 1L)) {
                         lastAnalysisAt = now
                         analyzeAndNotify(count)
