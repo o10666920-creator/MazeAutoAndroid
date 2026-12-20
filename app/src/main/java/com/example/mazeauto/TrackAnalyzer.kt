@@ -93,10 +93,21 @@ object TrackAnalyzer {
 
             var blockedAt: Float? = null
             var d = 2f * scale
+            var consecutiveStrokeSamples = 0
+            var firstStrokeSample = 0f
+            // Ignore isolated dark samples caused by antialiasing or tiny
+            // intersections. A real wall crossing persists over adjacent
+            // samples along the ray because the rendered stroke has thickness.
             while (d < maxDistance && blockedAt == null) {
                 val x = (localX + dx * d).toInt()
                 val y = (localY + dy * d).toInt()
-                if (hasDarkStroke(x, y, dx, dy)) blockedAt = d
+                if (hasDarkStroke(x, y, dx, dy)) {
+                    if (consecutiveStrokeSamples == 0) firstStrokeSample = d
+                    consecutiveStrokeSamples++
+                    if (consecutiveStrokeSamples >= 2) blockedAt = firstStrokeSample
+                } else {
+                    consecutiveStrokeSamples = 0
+                }
                 d += step
             }
 
