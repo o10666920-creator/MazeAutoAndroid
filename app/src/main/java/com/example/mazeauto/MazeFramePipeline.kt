@@ -126,12 +126,13 @@ object MazeFramePipeline {
             }
         }
 
-        // Loading text and isolated controls do not contain enough maze ink.
-        if (darkSamples < 1500) return null
+        // After pinch zoom the maze can occupy a much smaller portion of
+        // the display. The old 1500-pixel and 28%-per-axis gates rejected
+        // valid compact boards, leaving lastBoardBounds null forever.
+        if (darkSamples < 450) return null
 
-        // Smaller levels can occupy less than 45% of the phone screen.
-        val columnThreshold = max(4, (height * 0.012f / 2f).toInt())
-        val rowThreshold = max(4, (width * 0.012f / 2f).toInt())
+        val columnThreshold = max(3, (height * 0.007f / 2f).toInt())
+        val rowThreshold = max(3, (width * 0.007f / 2f).toInt())
         var left = maxX
         var right = minX
         var top = maxY
@@ -151,7 +152,7 @@ object MazeFramePipeline {
         }
 
         if (right <= left || bottom <= top) return null
-        if (right - left < width * 0.28f || bottom - top < height * 0.28f) return null
+        if (right - left < width * 0.14f || bottom - top < height * 0.14f) return null
 
         val margin = 4
         return MazeBoardBounds(
