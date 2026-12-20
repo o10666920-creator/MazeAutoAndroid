@@ -61,6 +61,9 @@ class MazeCaptureService : Service() {
     private var mazeReadyFrames = 0
     private var zoomGestureSent = false
     private var zoomWaitFrames = 0
+    private var zoomOriginalBoardWidth = 0
+    private var zoomOriginalBoardHeight = 0
+    private var zoomAttempts = 0
     private var lastAnalysisAt = 0L
     private var lastPipelineFrameAt = 0L
     private var previousDarkMask: ByteArray? = null
@@ -123,6 +126,9 @@ class MazeCaptureService : Service() {
             mazeReadyFrames = 0
             zoomGestureSent = false
             zoomWaitFrames = 0
+            zoomOriginalBoardWidth = 0
+            zoomOriginalBoardHeight = 0
+            zoomAttempts = 0
             autoPlayStatus = "미로 로딩 감지 · 전체 화면 맞춤 준비"
             initialArrowCount = 0
             currentArrowCount = 0
@@ -674,29 +680,75 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
                 val cx = (bounds.left + bounds.right) / 2f
                 val cy = (bounds.top + bounds.bottom) / 2f
-                // Restore the previously used capture-coordinate pinch gesture.
-                val span = minOf(bounds.width, bounds.height) * 0.92f
+                // Accessibility gestures require display pixels, while board
+                // detection uses captured-frame pixels. Convert the pinch
+                // center and span before dispatching the zoom gesture.
+                val centerDisplay = mapCapturePointToDisplay(
+                    cx, cy, bitmap.width, bitmap.height
+                )
+                if (centerDisplay == null) {
+                    gridActivationInProgress = false
+                    autoPlayEnabled = false
+                    autoPlayStatus = "줌 아웃 중단 · 화면 좌표 변환 실패"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
+                val scaleX = displayWidthPixels.toFloat() / bitmap.width.toFloat()
+                val scaleY = displayHeightPixels.toFloat() / bitmap.height.toFloat()
+                val span = minOf(bounds.width * scaleX, bounds.height * scaleY) * 0.92f
+                zoomOriginalBoardWidth = bounds.width
+                zoomOriginalBoardHeight = bounds.height
+                zoomAttempts++
                 zoomGestureSent = true
-                autoPlayStatus = "미로판 전체 맞춤 · 핀치 줌아웃 실행"
+                zoomWaitFrames = 0
+                autoPlayStatus = "줌 아웃 실행 $zoomAttempts/3 · 실제 축소 확인 대기"
                 updateNotification(autoPlayStatus)
-                accessibility.pinchZoomOut(cx, cy, span, span * 0.18f) { success ->
-                    // Zoom can move/resize the puzzle. Discard the pre-zoom
-                    // bounds and reacquire them from three stable post-zoom frames.
+                accessibility.pinchZoomOut(
+                    centerDisplay.first, centerDisplay.second, span, span * 0.18f
+                ) { success ->
+                    // Re-detect the board after the gesture; dispatch success
+                    // alone is NOT proof that the game zoomed.
                     MazeFramePipeline.resetBoardBounds()
+                    zoomWaitFrames = 0
                     if (success) {
-                        zoomWaitFrames = 0
-                        autoPlayStatus = "화면 축소 적용 대기 · 새 프레임 확인 중"
+                        autoPlayStatus = "줌 아웃 제스처 전달 · 화면 크기 변화 확인 중"
                     } else {
-                        // Some games do not support pinch zoom. Continue only
-                        // after reporting that the screen zoom was not applied.
-                        autoPlayStatus = "게임 화면 축소 미지원 가능 · 원본 화면으로 계속"
+                        zoomGestureSent = false
+                        autoPlayStatus = "줌 아웃 제스처 실패 · 재시도 준비"
                     }
                     updateNotification(autoPlayStatus)
                 }
                 return
             }
-            zoomWaitFrames++
-            if (zoomWaitFrames < 3) return
+
+            // Do not create the grid or start arrow analysis until the newly
+            // detected board is measurably smaller than the pre-zoom board.
+            val zoomVerified =
+                zoomOriginalBoardWidth > 0 && zoomOriginalBoardHeight > 0 &&
+                bounds.width <= zoomOriginalBoardWidth * 0.90f &&
+                bounds.height <= zoomOriginalBoardHeight * 0.90f
+            if (!zoomVerified) {
+                zoomWaitFrames++
+                if (zoomWaitFrames >= 12) {
+                    if (zoomAttempts < 3) {
+                        zoomGestureSent = false
+                        MazeFramePipeline.resetBoardBounds()
+                        autoPlayStatus = "줌 아웃 변화 미확인 · 핀치 재시도 준비 $zoomAttempts/3"
+                    } else {
+                        gridActivationInProgress = false
+                        autoPlayEnabled = false
+                        autoPlayStatus = "줌 아웃 실패 · 실제 화면 축소 미확인 · 격자/클릭 중단"
+                    }
+                    updateNotification(autoPlayStatus)
+                } else if (zoomWaitFrames % 3 == 0) {
+                    autoPlayStatus = "줌 아웃 실제 적용 확인 중 $zoomWaitFrames/12"
+                    updateNotification(autoPlayStatus)
+                }
+                return
+            }
+            zoomWaitFrames = 0
+            autoPlayStatus = "줌 아웃 확인 완료 · 격자 생성 단계 진입"
+            updateNotification(autoPlayStatus)
 
             // Automatically create the grid after the board has been fitted.
             val hashCenter = findHashButtonCenter(bitmap)
