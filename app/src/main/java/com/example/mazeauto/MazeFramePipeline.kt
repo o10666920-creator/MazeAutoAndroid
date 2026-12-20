@@ -41,17 +41,25 @@ object MazeFramePipeline {
         val pixelStride = plane.pixelStride
         if (pixelStride < 4) return
 
+        // Bulk-copy the Image plane once. Absolute ByteBuffer.get() for each
+        // channel caused millions of JNI/bounds-checked reads per frame.
+        // A single sequential copy keeps the same RGBA interpretation while
+        // reducing CPU time spent preparing the frame for vision.
+        val planeBytes = ByteArray(buffer.remaining())
+        buffer.duplicate().get(planeBytes)
         val pixels = IntArray(width * height)
-        val base = buffer.position()
+        val base = 0
         for (y in 0 until height) {
+            val rowStart = base + y * rowStride
+            val pixelRow = y * width
             for (x in 0 until width) {
-                val offset = base + y * rowStride + x * pixelStride
-                if (offset + 3 >= buffer.limit()) continue
-                val r = buffer.get(offset).toInt() and 0xFF
-                val g = buffer.get(offset + 1).toInt() and 0xFF
-                val b = buffer.get(offset + 2).toInt() and 0xFF
-                val a = buffer.get(offset + 3).toInt() and 0xFF
-                pixels[y * width + x] =
+                val offset = rowStart + x * pixelStride
+                if (offset + 3 >= planeBytes.size) continue
+                val r = planeBytes[offset].toInt() and 0xFF
+                val g = planeBytes[offset + 1].toInt() and 0xFF
+                val b = planeBytes[offset + 2].toInt() and 0xFF
+                val a = planeBytes[offset + 3].toInt() and 0xFF
+                pixels[pixelRow + x] =
                     (a shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
