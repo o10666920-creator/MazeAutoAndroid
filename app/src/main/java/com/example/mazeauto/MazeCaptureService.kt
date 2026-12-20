@@ -759,15 +759,23 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
             if (!hashTapInProgress) {
+                val hashDisplay = mapCapturePointToDisplay(
+                    hashCenter.first, hashCenter.second, bitmap.width, bitmap.height
+                )
+                if (hashDisplay == null) {
+                    autoPlayStatus = "격자 버튼 터치 중단 · 화면 좌표 변환 실패"
+                    updateNotification(autoPlayStatus)
+                    return
+                }
                 hashTapInProgress = true
-                autoPlayStatus = "# 격자 버튼 자동 클릭"
+                autoPlayStatus = "# 버튼 터치 · 화면 좌표 ${hashDisplay.first.toInt()},${hashDisplay.second.toInt()}"
                 updateNotification(autoPlayStatus)
-                accessibility.tap(hashCenter.first, hashCenter.second) { success ->
+                accessibility.tap(hashDisplay.first, hashDisplay.second) { success ->
                     hashTapInProgress = false
                     if (success) {
                         gridTapSent = true
                         gridWaitFrames = 0
-                        autoPlayStatus = "격자 생성 확인 중"
+                        autoPlayStatus = "# 버튼 터치 전달 · 격자 표시 확인 중"
                     } else {
                         autoPlayStatus = "격자 버튼 터치 실패 · 재시도 대기"
                     }
