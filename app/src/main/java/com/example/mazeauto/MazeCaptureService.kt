@@ -53,6 +53,7 @@ class MazeCaptureService : Service() {
     private var pendingTap: DetectedArrow? = null
     private var pendingWaitFrames = 0
     private var pendingArrowInkBefore = 0
+    private var tapVerificationFailures = 0
     private var autoPlayStatus = "자동 클릭 꺼짐"
     private var gridActivationInProgress = false
     private var gridTapSent = false
@@ -141,6 +142,7 @@ class MazeCaptureService : Service() {
             previousStableArrows = emptyList()
             pendingTap = null
             pendingWaitFrames = 0
+            tapVerificationFailures = 0
             updateNotification(autoPlayStatus)
             return START_STICKY
         }
@@ -352,11 +354,28 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     } else {
                         pendingWaitFrames++
                         if (pendingWaitFrames >= 4) {
-                            autoPlayEnabled = false
+                            // Gesture dispatch is not proof of game-level removal.
+                            // Discard cached vision/path data and retry once from a fresh frame.
+                            tapVerificationFailures++
                             pendingTap = null
                             gridRebuildPending = false
                             pendingWaitFrames = 0
-                            autoPlayStatus = "제거 미확인 · 터치만 전달됨 · 완료 수 미증가 (잉크 $pendingArrowInkBefore→$inkAfter)"
+                            pendingArrowInkBefore = 0
+                            cachedArrows = null
+                            cachedDependencies = emptyList()
+                            cachedPathChecks = emptyList()
+                            cachedSolution = null
+                            pathRefreshNeeded = true
+                            stableFrames = 0
+                            previousStableArrows = emptyList()
+                            if (tapVerificationFailures >= 2) {
+                                autoPlayEnabled = false
+                                gridAnalysisEnabled = false
+                                autoPlayStatus = "터치 2회 제거 미확인 · 최신 화면 재분석 후 안전 중단 (잉크 $inkAfter)"
+                            } else {
+                                autoPlayEnabled = true
+                                autoPlayStatus = "제거 미확인 · 캐시 폐기 · 최신 화면 재분석 후 1회 재시도 (잉크 $pendingArrowInkBefore→$inkAfter)"
+                            }
                             updateNotification(autoPlayStatus)
                         }
                         return
@@ -572,6 +591,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     private fun finishCachedArrowRemoval(status: String) {
         val removed = pendingTap
         if (removed != null) {
+            tapVerificationFailures = 0
             val remaining = (cachedArrows ?: emptyList()).filterNot {
                 it.direction == removed.direction &&
                     kotlin.math.hypot(
@@ -725,7 +745,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             previousDarkMask = null
             previousMaskWidth = 0
             previousMaskHeight = 0
-            autoPlayStatus = "격자 확인 완료 · 격자선 변화 분석 시작 (자동 클릭 꺼짐)"
+            autoPlayStatus = "격자 확인 완료 · 자동 화살촉 클릭 실행 중"
             updateNotification(autoPlayStatus)
             return
         }
@@ -1005,6 +1025,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         accessibility.tap(tapPoint.first, tapPoint.second) { success ->
             if (!success) {
                 autoPlayEnabled = false
+                gridAnalysisEnabled = false
                 pendingTap = null
                 gridRebuildPending = false
                 pendingArrowInkBefore = 0
