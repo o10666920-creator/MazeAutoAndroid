@@ -1496,9 +1496,25 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
             }
         }
+        val clear = Button(this).apply {
+            text = "기록 삭제"; isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(this@MazeCaptureService)
+                    .setTitle("로그 기록 삭제")
+                    .setMessage("저장된 전체 실행 로그를 삭제할까요? 삭제한 기록은 복구할 수 없습니다.")
+                    .setNegativeButton("취소", null)
+                    .setPositiveButton("삭제") { _, _ ->
+                        val deleted = synchronized(logLock) { deleteFile("mazeauto.log") }
+                        content.text = if (deleted) "기록된 로그가 없습니다." else readFullLog().ifBlank { "기록된 로그가 없습니다." }
+                        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                    }
+                    .show()
+            }
+        }
         val close = Button(this).apply { text = "닫기"; isAllCaps = false; setOnClickListener { closeLogWindow() } }
         buttons.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         buttons.addView(refresh, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         buttons.addView(close, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(header)
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
