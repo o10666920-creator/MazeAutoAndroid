@@ -734,10 +734,14 @@ updateNotification("화면 캡처가 시작되었습니다.")
         // surrounding square: maze walls and neighboring shafts otherwise
         // make the "head still exists" count increase after a real removal.
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
-        val half = 6.1f * scale
+        // ArrowVision's reported center can shift a few pixels when the
+        // remaining maze becomes visually dense. Use a slightly wider
+        // direction-aware triangle so anti-aliased head edges are included,
+        // while still excluding most of the straight shaft.
+        val half = 8.4f * scale
         val cx = arrow.x
         val cy = arrow.y
-        val radius = (7.2f * scale).toInt().coerceAtLeast(5)
+        val radius = (9.5f * scale).toInt().coerceAtLeast(6)
         val left = (cx.toInt() - radius).coerceIn(0, bitmap.width - 1)
         val top = (cy.toInt() - radius).coerceIn(0, bitmap.height - 1)
         val right = (cx.toInt() + radius).coerceIn(left + 1, bitmap.width)
@@ -762,7 +766,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 val red = Color.red(color)
                 val green = Color.green(color)
                 val blue = Color.blue(color)
-                val darkArrow = red < 105 && green < 105 && blue < 140
+                // Include anti-aliased navy edge pixels in the head mask.
+                val darkArrow = red < 145 && green < 145 && blue < 175
                 // A selected red head is still present and must not count as removed.
                 val selectedRedArrow = red > 135 &&
                     red > green * 1.25 &&
