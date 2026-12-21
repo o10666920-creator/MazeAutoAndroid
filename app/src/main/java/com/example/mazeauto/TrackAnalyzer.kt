@@ -58,8 +58,9 @@ object TrackAnalyzer {
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
         // DetectedArrow coordinates are the center of the triangular head.
-        // Begin just beyond its tip, then scan the straight exit lane to edge.
-        val tipOffset = 17f * scale
+        // Keep the scan start at the previously validated 13.5x offset.
+        // Moving it farther out skipped blockers located close to the arrowhead.
+        val tipOffset = 13.5f * scale
         // Start beyond the triangular head and scan densely to the board edge.
         // The maze walls are outlined tubes, so a cross-section may contain
         // two separated dark edges rather than a solid run of pixels.
