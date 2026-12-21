@@ -367,9 +367,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         inkAfter <= pendingArrowInkBefore - requiredDrop
                     if (actuallyDisappeared) {
                         finishCachedArrowRemoval("실제 화살촉 사라짐 확인 · 제거 $removedArrowCount/$initialArrowCount")
-                        // Preserve the optional grid rebuild step, but only
-                        // after the arrow itself has visibly disappeared.
-                        gridRebuildPending = true
+                        // If the guide grid remains visible, continue analysis
+                        // immediately instead of spending a frame in a rebuild-only
+                        // state. Rebuild only when the grid actually disappeared.
+                        gridRebuildPending = !hasVisibleGrid(bitmap, boardRect)
                         gridRebuildWaitFrames = 0
                         gridMissingFrames = 0
                     } else {
@@ -1499,16 +1500,21 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val clear = Button(this).apply {
             text = "기록 삭제"; isAllCaps = false
             setOnClickListener {
-                AlertDialog.Builder(this@MazeCaptureService)
-                    .setTitle("로그 기록 삭제")
-                    .setMessage("저장된 전체 실행 로그를 삭제할까요? 삭제한 기록은 복구할 수 없습니다.")
-                    .setNegativeButton("취소", null)
-                    .setPositiveButton("삭제") { _, _ ->
-                        val deleted = synchronized(logLock) { deleteFile("mazeauto.log") }
-                        content.text = if (deleted) "기록된 로그가 없습니다." else readFullLog().ifBlank { "기록된 로그가 없습니다." }
-                        scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                if (text == "기록 삭제") {
+                    text = "삭제 확인"
+                    header.text = "로그 전체 삭제 · 한 번 더 누르면 삭제됩니다"
+                } else {
+                    val result = synchronized(logLock) {
+                        runCatching {
+                            openFileOutput("mazeauto.log", MODE_PRIVATE).use { it.flush() }
+                            true
+                        }.getOrDefault(false)
                     }
-                    .show()
+                    content.text = if (result) "기록된 로그가 없습니다." else "로그 삭제 실패 · 다시 시도하세요"
+                    header.text = if (result) "MazeAuto 전체 실행 로그 · 삭제 완료" else "MazeAuto 전체 실행 로그"
+                    text = "기록 삭제"
+                    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                }
             }
         }
         val close = Button(this).apply { text = "닫기"; isAllCaps = false; setOnClickListener { closeLogWindow() } }
