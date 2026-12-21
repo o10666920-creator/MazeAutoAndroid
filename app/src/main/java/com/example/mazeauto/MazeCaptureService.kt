@@ -606,6 +606,27 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val dependencies: List<ArrowDependency>
             if (cached == null) {
                 arrows = arrowVision.detect(bitmap, boardRect)
+                if (initialArrowCount > 0) {
+                    val expectedRemaining = (initialArrowCount - removedArrowCount).coerceAtLeast(0)
+                    if (arrows.size > expectedRemaining) {
+                        // A detector count above the mathematically possible
+                        // remaining count indicates duplicate/fake heads or a
+                        // stale transition frame. Never let it authorize taps.
+                        cachedArrows = null
+                        cachedDependencies = emptyList()
+                        cachedPathChecks = emptyList()
+                        cachedSolution = null
+                        pathRefreshNeeded = true
+                        stableFrames = 0
+                        previousStableArrows = emptyList()
+                        autoPlayEnabled = false
+                        gridAnalysisEnabled = false
+                        autoPlayStatus = "화살촉 수 불일치 · 예상 $expectedRemaining / 감지 ${arrows.size} · 오클릭 방지 중단"
+                        appendLog("안전 중단: 남은 화살촉 예상 $expectedRemaining, 감지 ${arrows.size}, 제거 $removedArrowCount/$initialArrowCount")
+                        updateNotification(autoPlayStatus)
+                        return
+                    }
+                }
                 cachedArrows = arrows
                 dependencies = TrackAnalyzer.findDependencies(
                     arrows.mapIndexed { index, arrow ->
