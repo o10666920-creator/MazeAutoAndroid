@@ -27,6 +27,10 @@ object MazeFramePipeline {
         private set
     @Volatile var lastBoardBounds: MazeBoardBounds? = null
         private set
+    @Volatile var candidateBoardBounds: MazeBoardBounds? = null
+        private set
+    @Volatile var candidateBoardStableFrames: Int = 0
+        private set
 
     private var latestPixels: IntArray? = null
     private var candidateBounds: MazeBoardBounds? = null
@@ -79,7 +83,9 @@ object MazeFramePipeline {
                     candidateBounds = detected
                     candidateStableFrames = 1
                 }
-                if (candidateStableFrames >= 8) lastBoardBounds = candidateBounds
+                candidateBoardBounds = candidateBounds
+                candidateBoardStableFrames = candidateStableFrames
+                if (candidateStableFrames >= 4) lastBoardBounds = candidateBounds
             }
         }
         frameCount.incrementAndGet()
@@ -91,6 +97,8 @@ object MazeFramePipeline {
             lastBoardBounds = null
             candidateBounds = null
             candidateStableFrames = 0
+            candidateBoardBounds = null
+            candidateBoardStableFrames = 0
         }
     }
 
