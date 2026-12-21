@@ -124,4 +124,31 @@ class MazeGameSimulationTest {
         assertEquals(setOf(0, 1, 2), result.stuckArrowIds.toSet())
         assertTrue(result.orderedArrowIds.isEmpty())
     }
+
+    @Test
+    fun zoomVerificationUsesOriginalBaselineAcrossRetries() {
+        val baselineWidth = 1434
+        val baselineHeight = 1904
+
+        // Tiny detector jitter must not be mistaken for a successful zoom.
+        assertFalse(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1400, 1860))
+        // A genuine reduction on both axes is accepted.
+        assertTrue(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1280, 1680))
+        // Both axes must pass; one-axis-only shrink is not enough.
+        assertFalse(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1200, 1800))
+        // Invalid measurements are never accepted.
+        assertFalse(ZoomScaleVerifier.isVerified(0, baselineHeight, 900, 1200))
+    }
+
+    @Test
+    fun repeatedZoomAttemptsDoNotWeakenOriginalScaleThreshold() {
+        val originalWidth = 1500
+        val originalHeight = 2000
+        val firstAttempt = Pair(1450, 1930)
+        val secondAttempt = Pair(1400, 1870)
+        assertFalse(ZoomScaleVerifier.isVerified(originalWidth, originalHeight, firstAttempt.first, firstAttempt.second))
+        assertFalse(ZoomScaleVerifier.isVerified(originalWidth, originalHeight, secondAttempt.first, secondAttempt.second))
+        assertTrue(ZoomScaleVerifier.isVerified(originalWidth, originalHeight, 1300, 1700))
+    }
+
 }
