@@ -1052,7 +1052,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val median = gaps[gaps.size / 2].toFloat()
             if (median < 5f) return false
             // Missing guide rows/columns create near-double pitch gaps.
-            val regularGaps = gaps.count { it in (median * 0.68f)..(median * 1.38f) }
+            val regularGaps = gaps.count { it.toFloat() in (median * 0.68f)..(median * 1.38f) }
             return regularGaps.toFloat() / gaps.size >= 0.82f
         }
 
