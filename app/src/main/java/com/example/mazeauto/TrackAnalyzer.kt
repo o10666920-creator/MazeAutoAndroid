@@ -158,3 +158,17 @@ object TrackAnalyzer {
         return result.toList()
     }
 }
+
+/**
+ * Autoplay may select only a positively verified path. Unknown and blocked
+ * paths are never eligible, regardless of solver ordering or confidence.
+ */
+object AutoPlayCandidateSelector {
+    fun select(
+        checks: List<TrackAnalyzer.PathCheck>,
+        minimumConfidence: Double = 0.58
+    ): TrackAnalyzer.PathCheck? = checks
+        .asSequence()
+        .filter { it.clear == true && it.arrow.confidence >= minimumConfidence }
+        .maxByOrNull { it.arrow.confidence }
+}
