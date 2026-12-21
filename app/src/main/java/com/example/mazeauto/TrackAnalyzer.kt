@@ -152,6 +152,30 @@ object TrackAnalyzer {
     }
 }
 
+/** Conservative cross-section sampler for a straight arrow exit ray. */
+internal object ObstacleRaySampler {
+    fun hasDarkStroke(
+        darkInk: BooleanArray,
+        width: Int,
+        height: Int,
+        x: Int,
+        y: Int,
+        dx: Float,
+        dy: Float,
+        halfWidth: Int
+    ): Boolean {
+        if (width <= 0 || height <= 0 || darkInk.size < width * height) return true
+        for (offset in -halfWidth..halfWidth) {
+            val sx = if (dx == 0f) x + offset else x
+            val sy = if (dy == 0f) y + offset else y
+            if (sx in 0 until width && sy in 0 until height && darkInk[sy * width + sx]) {
+                return true
+            }
+        }
+        return false
+    }
+}
+
 /**
  * Autoplay may select only a positively verified path. Unknown and blocked
  * paths are never eligible, regardless of solver ordering or confidence.
