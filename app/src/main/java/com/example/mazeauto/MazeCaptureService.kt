@@ -608,7 +608,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 arrows = arrowVision.detect(bitmap, boardRect)
                 if (initialArrowCount > 0) {
                     val expectedRemaining = (initialArrowCount - removedArrowCount).coerceAtLeast(0)
-                    if (arrows.size > expectedRemaining) {
+                    if (!ArrowCountSafety.isPlausible(initialArrowCount, removedArrowCount, arrows.size)) {
                         // A detector count above the mathematically possible
                         // remaining count indicates duplicate/fake heads or a
                         // stale transition frame. Never let it authorize taps.
