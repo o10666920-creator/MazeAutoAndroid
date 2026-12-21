@@ -994,9 +994,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun hasVisibleGrid(bitmap: Bitmap, board: Rect): Boolean {
-        // Guide dots are drawn just outside the dark maze-stroke bounds.
-        // Expand the scan area so a tight board rectangle does not exclude
-        // the very grid markers we are trying to detect.
+        // The actual guide grid is rendered as small, separated lavender dots.
+        // Long pale horizontal/vertical strokes are maze artwork or UI lines,
+        // not proof that the guide grid has been generated.
         val marginX = (board.width * 0.18f).toInt().coerceAtLeast(12)
         val marginY = (board.height * 0.18f).toInt().coerceAtLeast(12)
         val left = (board.x - marginX).coerceIn(0, bitmap.width)
@@ -1005,65 +1005,125 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val bottom = (board.y + board.height + marginY).coerceIn(top, bitmap.height)
         val width = right - left
         val height = bottom - top
-        if (width <= 0 || height <= 0) return false
+        if (width < 20 || height < 20) return false
 
-        val rowHits = IntArray(height)
-        val colHits = IntArray(width)
-        var totalHits = 0
-        for (y in 0 until height step 2) {
-            for (x in 0 until width step 2) {
-                val color = bitmap.getPixel(left + x, top + y)
+        // Downsample by two for bounded CPU/memory use. Connected components
+        // let us distinguish round guide dots from long connected grid-like lines.
+        val sampleWidth = (width + 1) / 2
+        val sampleHeight = (height + 1) / 2
+        val total = sampleWidth * sampleHeight
+        val mask = BooleanArray(total)
+        for (sy in 0 until sampleHeight) {
+            val y = top + sy * 2
+            for (sx in 0 until sampleWidth) {
+                val color = bitmap.getPixel(left + sx * 2, y)
                 val r = android.graphics.Color.red(color)
                 val g = android.graphics.Color.green(color)
                 val b = android.graphics.Color.blue(color)
-                // The game's guide grid is pale lavender/blue. Keep the
-                // channel test tolerant of anti-aliasing and screen scaling.
-                if (r in 185..250 && g in 185..250 && b in 200..255 &&
-                    b >= r + 2 && kotlin.math.abs(r - g) < 24) {
-                    rowHits[y]++
-                    colHits[x]++
-                    totalHits++
-                }
+                mask[sy * sampleWidth + sx] =
+                    r in 185..250 && g in 185..250 && b in 200..255 &&
+                    b >= r + 2 && kotlin.math.abs(r - g) < 24
             }
         }
-        // Require long, line-like strokes in both axes. Isolated guide
-        // dots and pale UI pixels must not be mistaken for a rebuilt grid.
-        // Require several independent guide lines on BOTH axes.
-        // Two pale UI edges can otherwise satisfy the old loose check and
-        // falsely report that the grid exists when the # button did nothing.
-        val rowThreshold = (width * 0.035f).toInt().coerceAtLeast(10)
-        val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
-        val activeRowIndices = rowHits.indices.filter { rowHits[it] >= rowThreshold }
-        val activeColIndices = colHits.indices.filter { colHits[it] >= colThreshold }
-        val activeRows = activeRowIndices.size
-        val activeCols = activeColIndices.size
 
-        // A partial grid can still contain hundreds of pale dots and satisfy
-        // simple hit-count thresholds. A complete guide grid must form a
-        // regular two-dimensional lattice spanning most of the board.
-        fun regularAxis(indices: List<Int>, dimension: Int): Boolean {
-            if (indices.size < 8) return false
-            val span = indices.last() - indices.first()
-            if (span < dimension * 0.55f) return false
-            val gaps = (1 until indices.size).map { i ->
-                indices[i] - indices[i - 1]
-            }.filter { it > 2 }.sorted()
-            if (gaps.size < 6) return false
-            val median = gaps[gaps.size / 2].toFloat()
-            if (median < 5f) return false
-            // Missing guide rows/columns create near-double pitch gaps.
-            val regularGaps = gaps.count { it.toFloat() in (median * 0.68f)..(median * 1.38f) }
-            return regularGaps.toFloat() / gaps.size >= 0.82f
+        val visited = BooleanArray(total)
+        val queue = IntArray(total)
+        val dotCentersX = ArrayList<Int>()
+        val dotCentersY = ArrayList<Int>()
+        for (index in 0 until total) {
+            if (!mask[index] || visited[index]) continue
+            var head = 0
+            var tail = 0
+            queue[tail++] = index
+            visited[index] = true
+            var minX = sampleWidth
+            var maxX = -1
+            var minY = sampleHeight
+            var maxY = -1
+            var sumX = 0
+            var sumY = 0
+            var area = 0
+            while (head < tail) {
+                val current = queue[head++]
+                val x = current % sampleWidth
+                val y = current / sampleWidth
+                minX = minOf(minX, x); maxX = maxOf(maxX, x)
+                minY = minOf(minY, y); maxY = maxOf(maxY, y)
+                sumX += x; sumY += y; area++
+                for (dy in -1..1) for (dx in -1..1) {
+                    if (dx == 0 && dy == 0) continue
+                    val nx = x + dx
+                    val ny = y + dy
+                    if (nx !in 0 until sampleWidth || ny !in 0 until sampleHeight) continue
+                    val next = ny * sampleWidth + nx
+                    if (mask[next] && !visited[next]) {
+                        visited[next] = true
+                        queue[tail++] = next
+                    }
+                }
+            }
+            val boxW = maxX - minX + 1
+            val boxH = maxY - minY + 1
+            // Keep only compact, dot-like components. Long lines and their
+            // intersections are deliberately rejected.
+            if (area in 2..14 && boxW <= 5 && boxH <= 5 &&
+                boxW.toFloat() / boxH.toFloat() in 0.45f..2.2f) {
+                dotCentersX.add(sumX / area)
+                dotCentersY.add(sumY / area)
+            }
         }
 
-        val fullLattice = regularAxis(activeRowIndices, height) &&
-            regularAxis(activeColIndices, width)
-        val enoughDots = totalHits >= 420 && activeRows >= 8 && activeCols >= 8
+        fun groupCenters(values: List<Int>): List<Pair<Int, Int>> {
+            if (values.isEmpty()) return emptyList()
+            val sorted = values.sorted()
+            val groups = ArrayList<Pair<Int, Int>>()
+            var sum = sorted[0]
+            var count = 1
+            var center = sorted[0]
+            for (i in 1 until sorted.size) {
+                if (sorted[i] - center <= 2) {
+                    sum += sorted[i]
+                    count++
+                    center = sum / count
+                } else {
+                    groups.add(center to count)
+                    sum = sorted[i]
+                    count = 1
+                    center = sorted[i]
+                }
+            }
+            groups.add(center to count)
+            return groups
+        }
+
+        val rowGroups = groupCenters(dotCentersY)
+        val colGroups = groupCenters(dotCentersX)
+        val rowsWithDots = rowGroups.filter { it.second >= 3 }
+        val colsWithDots = colGroups.filter { it.second >= 3 }
+
+        fun regular(groups: List<Pair<Int, Int>>, dimension: Int): Boolean {
+            if (groups.size < 6) return false
+            val span = groups.last().first - groups.first().first
+            if (span < dimension * 0.45f) return false
+            val gaps = (1 until groups.size).map { groups[it].first - groups[it - 1].first }
+                .filter { it >= 3 }.sorted()
+            if (gaps.size < 5) return false
+            val pitch = gaps[gaps.size / 2].toFloat()
+            if (pitch < 4f) return false
+            val consistent = gaps.count { it.toFloat() in (pitch * 0.62f)..(pitch * 1.45f) }
+            return consistent.toFloat() / gaps.size >= 0.72f
+        }
+
+        val enoughDots = dotCentersX.size >= 30 &&
+            rowsWithDots.size >= 6 && colsWithDots.size >= 6
+        val fullDotGrid = enoughDots &&
+            regular(rowsWithDots, sampleHeight) &&
+            regular(colsWithDots, sampleWidth)
         appendLog(
-            "격자 판정: dots=$totalHits rows=$activeRows cols=$activeCols " +
-                "lattice=$fullLattice"
+            "격자 점 판정: dots=${dotCentersX.size} rows=${rowsWithDots.size} " +
+                "cols=${colsWithDots.size} full=$fullDotGrid"
         )
-        return enoughDots && fullLattice
+        return fullDotGrid
     }
 
     private fun processAutoPlay(
