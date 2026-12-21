@@ -22,6 +22,13 @@ import android.graphics.drawable.GradientDrawable
 import android.widget.TextView
 import android.widget.LinearLayout
 import android.widget.Button
+import android.widget.ScrollView
+import android.app.AlertDialog
+import android.content.ClipboardManager
+import android.content.ClipData
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import android.view.View
 import android.view.ViewGroup
 import org.opencv.core.Rect
@@ -37,6 +44,9 @@ import android.provider.Settings
 class MazeCaptureService : Service() {
 
     private var debugImageSaved = false
+    private var lastLoggedStatus = ""
+    private val logPrefs by lazy { getSharedPreferences("mazeauto_logs", MODE_PRIVATE) }
+    private val logLock = Any()
     private var projection: MediaProjection? = null
     private var reader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -1342,11 +1352,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     startService(Intent(this@MazeCaptureService, MazeCaptureService::class.java).apply { action = actionName })
                 }
             }
+            val logs = Button(this).apply {
+                text = "로그"
+                textSize = 11f; isAllCaps = false
+                setOnClickListener { showLogDialog() }
+            }
             val collapse = Button(this).apply {
                 textSize = 11f; isAllCaps = false
                 setOnClickListener { overlayCollapsed = !overlayCollapsed; updateProgressOverlay(overlayStatus) }
             }
             controls.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            controls.addView(logs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             controls.addView(collapse, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             root.addView(header); root.addView(controls); root.addView(status)
 
@@ -1385,7 +1401,46 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+    private fun appendLog(message: String) {
+        if (message.isBlank() || message == lastLoggedStatus) return
+        lastLoggedStatus = message
+        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.KOREA).format(Date())
+        synchronized(logLock) {
+            val old = logPrefs.getString("entries", "") ?: ""
+            val updated = (old + "[$stamp] $message\\n").takeLast(60000)
+            logPrefs.edit().putString("entries", updated).apply()
+        }
+    }
+
+    private fun showLogDialog() {
+        val content = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setPadding(16, 12, 16, 12)
+            text = logPrefs.getString("entries", "").orEmpty().ifBlank { "기록된 로그가 없습니다." }
+        }
+        val scroll = ScrollView(this).apply {
+            addView(content)
+            setBackgroundColor(Color.rgb(25, 31, 44))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("MazeAuto 실행 로그")
+            .setView(scroll)
+            .setPositiveButton("복사") { _, _ ->
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("MazeAuto 로그", content.text))
+            }
+            .setNeutralButton("로그 삭제") { _, _ ->
+                logPrefs.edit().remove("entries").apply()
+                lastLoggedStatus = ""
+            }
+            .setNegativeButton("닫기", null)
+            .create()
+        dialog.show()
+    }
+
     private fun updateProgressOverlay(message: String) {
+        appendLog(message)
         overlayStatus = message
         val status = overlayStatusView ?: return
         val running = isAutoplayRunning()
