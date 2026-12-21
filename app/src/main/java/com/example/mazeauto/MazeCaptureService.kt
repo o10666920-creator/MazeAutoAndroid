@@ -70,6 +70,8 @@ class MazeCaptureService : Service() {
     private val failedArrowPositions = mutableListOf<DetectedArrow>()
     private var autoPlayStatus = "자동 클릭 꺼짐"
     private var gridActivationInProgress = false
+    // Keep watching after a clear so the next stage can be initialized automatically.
+    private var awaitingNextStage = false
     private var gridTapSent = false
     private var gridWaitFrames = 0
     private var gridActivationStableFrames = 0
@@ -305,7 +307,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     // Full-board arrow detection is cached; path checks refresh only after a confirmed removal.
                     if (gridActivationInProgress ||
                         (gridAnalysisEnabled && now - lastAnalysisAt >= 33L) ||
-                        (!gridAnalysisEnabled && !gridActivationInProgress && count == 1L)) {
+                        (awaitingNextStage && now - lastAnalysisAt >= 100L) ||
+                        (!gridAnalysisEnabled && !gridActivationInProgress && !awaitingNextStage && count == 1L)) {
                         lastAnalysisAt = now
                         analyzeAndNotify(count)
                     }
@@ -349,6 +352,61 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         try {
             if (gridActivationInProgress) {
+                handleGridActivation(bitmap, frameCount)
+                return
+            }
+
+            if (awaitingNextStage) {
+                val nextBounds = bounds
+                if (nextBounds == null) return
+                val nextBoard = Rect(nextBounds.left, nextBounds.top, nextBounds.width, nextBounds.height)
+                val nextArrows = arrowVision.detect(bitmap, nextBoard)
+                if (nextArrows.isEmpty()) {
+                    if (frameCount % 30L == 0L) {
+                        autoPlayStatus = "다음 단계 미로 대기 · 새 화살촉 탐색 중"
+                        updateNotification(autoPlayStatus)
+                    }
+                    return
+                }
+                // Discard every cached result from the completed stage before normal setup.
+                awaitingNextStage = false
+                gridActivationInProgress = true
+                gridAnalysisEnabled = false
+                autoPlayEnabled = false
+                gridTapSent = false
+                gridWaitFrames = 0
+                gridActivationStableFrames = 0
+                mazeReadyFrames = 0
+                zoomGestureSent = false
+                zoomGestureInFlight = false
+                zoomGestureGeneration++
+                zoomWaitFrames = 0
+                zoomOriginalBoardWidth = 0
+                zoomOriginalBoardHeight = 0
+                zoomAttempts = 0
+                initialArrowCount = 0
+                currentArrowCount = 0
+                removedArrowCount = 0
+                failedArrowPositions.clear()
+                cachedArrows = null
+                cachedDependencies = emptyList()
+                cachedPathChecks = emptyList()
+                cachedSolution = null
+                pathRefreshNeeded = true
+                pendingTap = null
+                pendingWaitFrames = 0
+                pendingArrowInkBefore = 0
+                stableFrames = 0
+                previousStableArrows = emptyList()
+                stageStartedAt = 0L
+                tapVerificationFailures = 0
+                analysisRetryCount = 0
+                gridRebuildPending = false
+                gridRebuildTapSent = false
+                gridRebuildRetryCount = 0
+                autoPlayStatus = "새 단계 감지 · 이전 단계 분석 초기화 · 화면 맞춤 시작"
+                appendLog("다음 단계 새 미로 감지: 화살촉 ${nextArrows.size}개 · 이전 단계 캐시 전부 초기화")
+                updateNotification(autoPlayStatus)
                 handleGridActivation(bitmap, frameCount)
                 return
             }
@@ -1189,9 +1247,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
             autoPlayEnabled = false
             gridAnalysisEnabled = false
             if (initialArrowCount > 0 && removedArrowCount >= initialArrowCount) {
-                autoPlayStatus = "단계 클리어 · 전체 화살촉 ${removedArrowCount}개 제거 완료"
+                autoPlayStatus = "단계 클리어 · 다음 단계 미로 대기"
+                appendLog("단계 클리어 확인: ${removedArrowCount}/${initialArrowCount} · 다음 단계 자동 탐색 대기")
+                awaitingNextStage = true
+                cachedArrows = null
+                cachedDependencies = emptyList()
+                cachedPathChecks = emptyList()
+                cachedSolution = null
+                pathRefreshNeeded = true
             } else {
                 autoPlayStatus = "화살표 미검출 · 화면 재확인 필요"
+                awaitingNextStage = false
             }
             stageStartedAt = 0L
             updateNotification(autoPlayStatus)
