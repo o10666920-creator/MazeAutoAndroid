@@ -1044,7 +1044,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
         val activeRows = rowHits.count { it >= rowThreshold }
         val activeCols = colHits.count { it >= colThreshold }
-        val visible = totalHits >= 260 && activeRows >= 4 && activeCols >= 4
+        // A handful of leftover dots/short fragments after an arrow
+        // disappears must not be mistaken for a complete regenerated grid.
+        // A real board grid spans most of the board in both axes and has
+        // substantially more guide pixels than the residual fragments.
+        val minActiveRows = maxOf(20, (height * 0.025f).toInt())
+        val minActiveCols = maxOf(20, (width * 0.025f).toInt())
+        val visible = totalHits >= 5_000 &&
+            activeRows >= minActiveRows &&
+            activeCols >= minActiveCols
         appendLog(
             "격자 선 판정: pixels=$totalHits rows=$activeRows cols=$activeCols visible=$visible"
         )
