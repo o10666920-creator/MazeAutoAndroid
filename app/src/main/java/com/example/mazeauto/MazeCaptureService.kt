@@ -1033,9 +1033,37 @@ updateNotification("화면 캡처가 시작되었습니다.")
         // falsely report that the grid exists when the # button did nothing.
         val rowThreshold = (width * 0.035f).toInt().coerceAtLeast(10)
         val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
-        val activeRows = rowHits.count { it >= rowThreshold }
-        val activeCols = colHits.count { it >= colThreshold }
-        return totalHits >= 420 && activeRows >= 8 && activeCols >= 8
+        val activeRowIndices = rowHits.indices.filter { rowHits[it] >= rowThreshold }
+        val activeColIndices = colHits.indices.filter { colHits[it] >= colThreshold }
+        val activeRows = activeRowIndices.size
+        val activeCols = activeColIndices.size
+
+        // A partial grid can still contain hundreds of pale dots and satisfy
+        // simple hit-count thresholds. A complete guide grid must form a
+        // regular two-dimensional lattice spanning most of the board.
+        fun regularAxis(indices: List<Int>, dimension: Int): Boolean {
+            if (indices.size < 8) return false
+            val span = indices.last() - indices.first()
+            if (span < dimension * 0.55f) return false
+            val gaps = (1 until indices.size).map { i ->
+                indices[i] - indices[i - 1]
+            }.filter { it > 2 }.sorted()
+            if (gaps.size < 6) return false
+            val median = gaps[gaps.size / 2].toFloat()
+            if (median < 5f) return false
+            // Missing guide rows/columns create near-double pitch gaps.
+            val regularGaps = gaps.count { it in (median * 0.68f)..(median * 1.38f) }
+            return regularGaps.toFloat() / gaps.size >= 0.82f
+        }
+
+        val fullLattice = regularAxis(activeRowIndices, height) &&
+            regularAxis(activeColIndices, width)
+        val enoughDots = totalHits >= 420 && activeRows >= 8 && activeCols >= 8
+        appendLog(
+            "격자 판정: dots=$totalHits rows=$activeRows cols=$activeCols " +
+                "lattice=$fullLattice"
+        )
+        return enoughDots && fullLattice
     }
 
     private fun processAutoPlay(
