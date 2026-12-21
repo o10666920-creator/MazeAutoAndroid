@@ -1087,11 +1087,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
             appendLog("후보#$index ${check.arrow.direction} 좌표=${check.arrow.x.toInt()},${check.arrow.y.toInt()} 신뢰도=${"%.3f".format(check.arrow.confidence)} 통과=${check.clear} 광선끝=${check.endX.toInt()},${check.endY.toInt()}")
         }
         appendLog("경로 검사: 전체 ${pathChecks.size}, 통과 $clearCount, 차단 $blockedCount, 미확인 ${pathChecks.count { it.clear == null }}")
-        val candidate = pathChecks
-            .asSequence()
-            .filter { it.clear == true && it.arrow.confidence >= 0.58 }
-            .maxByOrNull { it.arrow.confidence }
-            ?.arrow
+        val selectedCheck = AutoPlayCandidateSelector.select(pathChecks)
+        val candidate = selectedCheck?.arrow
+        if (selectedCheck != null) {
+            appendLog("안전 후보 확정: 통과=true · 방향=${candidate?.direction} · 좌표=${candidate?.x?.toInt()},${candidate?.y?.toInt()} · 광선 시작=${selectedCheck.startX.toInt()},${selectedCheck.startY.toInt()} · 광선 끝=${selectedCheck.endX.toInt()},${selectedCheck.endY.toInt()}")
+        }
 
         if (candidate == null) {
             appendLog("클릭 보류: 안전 후보 없음 · 통과 $clearCount · 차단 $blockedCount")
@@ -1100,6 +1100,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
+        // Final fail-closed check immediately before calculating or dispatching
+        // a touch. Do not let a solver order or stale/unknown path authorize it.
+        if (selectedCheck?.clear != true ||
+            pathChecks.none { it === selectedCheck && it.clear == true }) {
+            appendLog("최종 안전검사 차단: 선택 경로가 현재 프레임의 통과=true 항목이 아님")
+            autoPlayStatus = "최종 안전검사 실패 · 클릭 차단"
+            updateNotification(autoPlayStatus)
+            return
+        }
         appendLog("선택 후보: 방향 ${candidate.direction}, 좌표 (${candidate.x.toInt()},${candidate.y.toInt()}), 신뢰도 ${"%.2f".format(candidate.confidence)}")
         pendingArrowInkBefore = countArrowHeadInk(bitmap, candidate, bounds)
         appendLog("클릭 전 화살촉 픽셀 수: $pendingArrowInkBefore")
