@@ -98,6 +98,7 @@ class MazeCaptureService : Service() {
     private var overlayView: LinearLayout? = null
     private var overlayStatusView: TextView? = null
     private var overlayToggleButton: Button? = null
+    private var logWindowView: LinearLayout? = null
     private var overlayCollapsed = false
     private var overlayStatus = "대기 중"
     private var initialArrowCount = 0
@@ -385,6 +386,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                             pathRefreshNeeded = true
                             stableFrames = 0
                             previousStableArrows = emptyList()
+                            appendLog("화살촉 제거 검증 실패: 잉크 $inkBefore→$inkAfter, 실패횟수=$tapVerificationFailures")
                             if (tapVerificationFailures >= 2) {
                                 autoPlayEnabled = false
                                 gridAnalysisEnabled = false
@@ -948,6 +950,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         val accessibility = MazeAccessibilityService.instance
         if (accessibility == null) {
+            appendLog("자동클릭 중단: 접근성 서비스 인스턴스가 null")
             autoPlayEnabled = false
             autoPlayStatus = "자동 클릭 중단 · 접근성 서비스가 연결되지 않음"
             updateNotification(autoPlayStatus)
@@ -1061,6 +1064,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
         // The live pixel-ray check is the safety gate for every tap.
         val clearCount = pathChecks.count { it.clear == true }
         val blockedCount = pathChecks.count { it.clear == false }
+        appendLog("경로 판정 상세: 전체 ${pathChecks.size}, 통과 $clearCount, 차단 $blockedCount, 미확인 ${pathChecks.count { it.clear == null }}")
+        pathChecks.sortedByDescending { it.arrow.confidence }.take(12).forEachIndexed { index, check ->
+            appendLog("후보#$index ${check.arrow.direction} 좌표=${check.arrow.x.toInt()},${check.arrow.y.toInt()} 신뢰도=${"%.3f".format(check.arrow.confidence)} 통과=${check.clear} 광선끝=${check.endX.toInt()},${check.endY.toInt()}")
+        }
         appendLog("경로 검사: 전체 ${pathChecks.size}, 통과 $clearCount, 차단 $blockedCount, 미확인 ${pathChecks.count { it.clear == null }}")
         val candidate = pathChecks
             .asSequence()
@@ -1079,6 +1086,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         pendingArrowInkBefore = countArrowHeadInk(bitmap, candidate, bounds)
         appendLog("클릭 전 화살촉 픽셀 수: $pendingArrowInkBefore")
         if (pendingArrowInkBefore < 8) {
+            appendLog("클릭 중단: 화살촉 픽셀 부족 ($pendingArrowInkBefore)")
             autoPlayEnabled = false
             autoPlayStatus = "제거 검증 기준 부족 · 화살촉 픽셀 확인 실패 · 클릭 중단"
             updateNotification(autoPlayStatus)
@@ -1105,6 +1113,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             bitmap.height
         )
         if (tapPoint == null) {
+            appendLog("클릭 중단: 좌표 변환 실패 · 캡처=${bitmap.width}x${bitmap.height} 화면=${displayWidthPixels}x${displayHeightPixels}")
             autoPlayEnabled = false
             autoPlayStatus = "터치 좌표 변환 실패 · 캡처 ${bitmap.width}×${bitmap.height} / 화면 ${displayWidthPixels}×${displayHeightPixels}"
             updateNotification(autoPlayStatus)
@@ -1119,7 +1128,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
         gridRebuildTapSent = false
         autoPlayStatus = "화살촉 끝점 터치 · 화면 좌표 ${tapPoint.first.toInt()},${tapPoint.second.toInt()} · 실제 제거 검증 중"
         updateNotification(autoPlayStatus)
+        appendLog("터치 전송: ${tapPoint.first.toInt()},${tapPoint.second.toInt()} · 캡처좌표=${tapX.toInt()},${tapY.toInt()}")
         accessibility.tap(tapPoint.first, tapPoint.second) { success ->
+            appendLog("터치 콜백: ${if (success) "dispatch 완료" else "dispatch 취소/실패"}")
             if (!success) {
                 autoPlayEnabled = false
                 gridAnalysisEnabled = false
@@ -1422,24 +1433,69 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun showLogDialog() {
+        if (logWindowView != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 12, 14, 12)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(25, 31, 44)); cornerRadius = 18f
+                setStroke(2, Color.rgb(125, 145, 190))
+            }
+        }
+        val header = TextView(this).apply {
+            text = "MazeAuto 전체 실행 로그"; setTextColor(Color.WHITE)
+            textSize = 16f; setPadding(8, 6, 8, 12)
+        }
         val content = TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 12f; setTextIsSelectable(true)
-            setPadding(16, 12, 16, 12)
+            setTextColor(Color.WHITE); textSize = 11f; setTextIsSelectable(true)
+            setPadding(8, 8, 8, 8)
             text = readFullLog().ifBlank { "기록된 로그가 없습니다." }
         }
-        val scroll = ScrollView(this).apply { addView(content); setBackgroundColor(Color.rgb(25, 31, 44)) }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("전체 실행 로그")
-            .setView(scroll)
-            .setPositiveButton("전체 복사") { _, _ ->
+        val scroll = ScrollView(this).apply { addView(content); setBackgroundColor(Color.rgb(35, 42, 58)) }
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val copy = Button(this).apply {
+            text = "전체 복사"; isAllCaps = false
+            setOnClickListener {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("MazeAuto 전체 로그", content.text))
+                text = "복사 완료"
             }
-            .setNeutralButton("로그 삭제") { _, _ -> runCatching { openFileOutput("mazeauto.log", MODE_PRIVATE).close() } }
-            .setNegativeButton("닫기", null)
-            .create()
-        dialog.show()
-        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), (resources.displayMetrics.heightPixels * 0.82f).toInt())
+        }
+        val refresh = Button(this).apply {
+            text = "새로고침"; isAllCaps = false
+            setOnClickListener {
+                content.text = readFullLog().ifBlank { "기록된 로그가 없습니다." }
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+        val close = Button(this).apply { text = "닫기"; isAllCaps = false; setOnClickListener { closeLogWindow() } }
+        buttons.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(refresh, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(close, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(buttons)
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.78f).toInt(),
+            type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        try {
+            wm.addView(root, params); logWindowView = root
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            appendLog("전체 로그 창 열기")
+        } catch (e: Exception) {
+            appendLog("로그 창 열기 실패: ${e.javaClass.simpleName}: ${e.message}")
+            logWindowView = null
+        }
+    }
+
+    private fun closeLogWindow() {
+        val view = logWindowView ?: return
+        runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) }
+        logWindowView = null
     }
 
     private fun updateProgressOverlay(message: String) {
@@ -1495,6 +1551,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     override fun onDestroy() {
+        closeLogWindow()
         removeProgressOverlay()
         releaseCapture(true)
         super.onDestroy()
