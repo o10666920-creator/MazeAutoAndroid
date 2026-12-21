@@ -181,3 +181,23 @@ object MazeFramePipeline {
 
     fun framesReceived(): Long = frameCount.get()
 }
+
+/**
+ * A zoom is accepted only when both measured board dimensions shrink by at
+ * least 10% relative to the original stable pre-gesture measurement.
+ * The baseline must remain unchanged across retries.
+ */
+object ZoomScaleVerifier {
+    fun isVerified(
+        baselineWidth: Int,
+        baselineHeight: Int,
+        measuredWidth: Int,
+        measuredHeight: Int,
+        minimumScale: Float = 0.90f
+    ): Boolean {
+        if (baselineWidth <= 0 || baselineHeight <= 0 ||
+            measuredWidth <= 0 || measuredHeight <= 0) return false
+        return measuredWidth <= baselineWidth * minimumScale &&
+            measuredHeight <= baselineHeight * minimumScale
+    }
+}
