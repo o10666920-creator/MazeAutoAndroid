@@ -1061,6 +1061,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         // The live pixel-ray check is the safety gate for every tap.
         val clearCount = pathChecks.count { it.clear == true }
         val blockedCount = pathChecks.count { it.clear == false }
+        appendLog("경로 검사: 전체 ${pathChecks.size}, 통과 $clearCount, 차단 $blockedCount, 미확인 ${pathChecks.count { it.clear == null }}")
         val candidate = pathChecks
             .asSequence()
             .filter { it.clear == true && it.arrow.confidence >= 0.58 }
@@ -1068,12 +1069,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
             ?.arrow
 
         if (candidate == null) {
+            appendLog("클릭 보류: 안전 후보 없음 · 통과 $clearCount · 차단 $blockedCount")
             autoPlayStatus = "안전한 제거 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 계산 순서 후보 ${solution.orderedArrowIds.size}개 (터치 보류)"
             updateNotification(autoPlayStatus)
             return
         }
 
+        appendLog("선택 후보: 방향 ${candidate.direction}, 좌표 (${candidate.x.toInt()},${candidate.y.toInt()}), 신뢰도 ${"%.2f".format(candidate.confidence)}")
         pendingArrowInkBefore = countArrowHeadInk(bitmap, candidate, bounds)
+        appendLog("클릭 전 화살촉 픽셀 수: $pendingArrowInkBefore")
         if (pendingArrowInkBefore < 8) {
             autoPlayEnabled = false
             autoPlayStatus = "제거 검증 기준 부족 · 화살촉 픽셀 확인 실패 · 클릭 중단"
@@ -1401,42 +1405,41 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+    private fun readFullLog(): String = synchronized(logLock) {
+        runCatching { openFileInput("mazeauto.log").bufferedReader().use { it.readText() } }.getOrDefault("")
+    }
+
     private fun appendLog(message: String) {
-        if (message.isBlank() || message == lastLoggedStatus) return
-        lastLoggedStatus = message
-        val stamp = SimpleDateFormat("HH:mm:ss.SSS", Locale.KOREA).format(Date())
+        if (message.isBlank()) return
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.KOREA).format(Date())
         synchronized(logLock) {
-            val old = logPrefs.getString("entries", "") ?: ""
-            val updated = (old + "[$stamp] $message\\n").takeLast(60000)
-            logPrefs.edit().putString("entries", updated).apply()
+            runCatching {
+                openFileOutput("mazeauto.log", MODE_APPEND).bufferedWriter().use {
+                    it.append("[").append(stamp).append("] ").append(message).append(10.toChar())
+                }
+            }
         }
     }
 
     private fun showLogDialog() {
         val content = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 12f
+            setTextColor(Color.WHITE); textSize = 12f; setTextIsSelectable(true)
             setPadding(16, 12, 16, 12)
-            text = logPrefs.getString("entries", "").orEmpty().ifBlank { "기록된 로그가 없습니다." }
+            text = readFullLog().ifBlank { "기록된 로그가 없습니다." }
         }
-        val scroll = ScrollView(this).apply {
-            addView(content)
-            setBackgroundColor(Color.rgb(25, 31, 44))
-        }
+        val scroll = ScrollView(this).apply { addView(content); setBackgroundColor(Color.rgb(25, 31, 44)) }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("MazeAuto 실행 로그")
+            .setTitle("전체 실행 로그")
             .setView(scroll)
-            .setPositiveButton("복사") { _, _ ->
+            .setPositiveButton("전체 복사") { _, _ ->
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("MazeAuto 로그", content.text))
+                clipboard.setPrimaryClip(ClipData.newPlainText("MazeAuto 전체 로그", content.text))
             }
-            .setNeutralButton("로그 삭제") { _, _ ->
-                logPrefs.edit().remove("entries").apply()
-                lastLoggedStatus = ""
-            }
+            .setNeutralButton("로그 삭제") { _, _ -> runCatching { openFileOutput("mazeauto.log", MODE_PRIVATE).close() } }
             .setNegativeButton("닫기", null)
             .create()
         dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * 0.94f).toInt(), (resources.displayMetrics.heightPixels * 0.82f).toInt())
     }
 
     private fun updateProgressOverlay(message: String) {
