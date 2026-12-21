@@ -96,6 +96,7 @@ class MazeCaptureService : Service() {
     private var gridRebuildPending = false
     private var gridMissingFrames = 0
     private var gridRebuildWaitFrames = 0
+    private var gridRebuildStableFrames = 0
     private var gridRebuildTapSent = false
     private var gridRebuildRetryCount = 0
     private var cachedPathChecks: List<TrackAnalyzer.PathCheck> = emptyList()
@@ -143,6 +144,7 @@ class MazeCaptureService : Service() {
             gridRebuildPending = false
             gridMissingFrames = 0
             gridRebuildWaitFrames = 0
+            gridRebuildStableFrames = 0
             gridRebuildTapSent = false
             gridRebuildRetryCount = 0
             hashTapInProgress = false
@@ -191,6 +193,7 @@ class MazeCaptureService : Service() {
             gridRebuildPending = false
             gridMissingFrames = 0
             gridRebuildWaitFrames = 0
+            gridRebuildStableFrames = 0
             gridRebuildTapSent = false
             hashTapInProgress = false
             pendingTap = null
@@ -428,21 +431,34 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     }
                 }
 
+                val gridVisible = hasVisibleGrid(bitmap, boardRect)
+                if (gridVisible) {
+                    gridRebuildStableFrames++
+                    gridRebuildWaitFrames = 0
+                } else {
+                    gridRebuildStableFrames = 0
+                }
+
                 if (gridRebuildTapSent) {
-                    // Retry the # control if the guide grid does not return.
-                    if (hasVisibleGrid(bitmap, boardRect)) {
+                    // A single visible frame can be a partial grid. Require
+                    // the complete grid signature on three consecutive
+                    // captures before resuming arrow removal.
+                    if (gridRebuildStableFrames >= 3) {
                         gridRebuildPending = false
                         gridMissingFrames = 0
                         gridRebuildWaitFrames = 0
+                        gridRebuildStableFrames = 0
                         gridRebuildTapSent = false
                         gridRebuildRetryCount = 0
-                        autoPlayStatus = "격자 재생성 확인 · 다음 화살촉 탐색"
+                        autoPlayStatus = "격자 전체 생성 3프레임 확인 · 다음 화살촉 탐색"
+                        appendLog("격자 재생성 완료: 연속 3프레임 확인")
                         updateNotification(autoPlayStatus)
-                    } else {
+                    } else if (!gridVisible) {
                         gridRebuildWaitFrames++
                         if (gridRebuildWaitFrames >= 2) {
                             gridRebuildTapSent = false
                             gridRebuildWaitFrames = 0
+                            gridRebuildStableFrames = 0
                             gridRebuildRetryCount++
                             if (gridRebuildRetryCount >= 3) {
                                 autoPlayEnabled = false
@@ -455,21 +471,24 @@ updateNotification("화면 캡처가 시작되었습니다.")
                             autoPlayStatus = "격자 미확인 · # 버튼 재시도 ${gridRebuildRetryCount}/3"
                             updateNotification(autoPlayStatus)
                         }
+                    } else {
+                        autoPlayStatus = "격자 전체 생성 확인 중 · 안정 프레임 ${gridRebuildStableFrames}/3 · 화살촉 클릭 차단"
+                        updateNotification(autoPlayStatus)
                     }
                     return
                 }
 
-                if (hasVisibleGrid(bitmap, boardRect)) {
+                if (gridVisible) {
                     gridMissingFrames = 0
-                    gridRebuildWaitFrames++
-                    // Some levels keep the guide grid visible after a tap.
-                    // Do not deadlock waiting for a disappearance that never
-                    // happens: after a short grace period, retire the tapped
-                    // cached arrow and continue using the original detection.
-                    if (gridRebuildWaitFrames >= 1) {
+                    if (gridRebuildStableFrames >= 3) {
                         gridRebuildPending = false
                         gridRebuildWaitFrames = 0
-                        autoPlayStatus = "격자 유지 · 저장된 화살표 좌표로 계속"
+                        gridRebuildStableFrames = 0
+                        autoPlayStatus = "격자 유지 확인 · 연속 3프레임 · 다음 화살촉 탐색"
+                        appendLog("기존 격자 유지 확인: 연속 3프레임")
+                        updateNotification(autoPlayStatus)
+                    } else {
+                        autoPlayStatus = "격자 완전성 확인 중 · 안정 프레임 ${gridRebuildStableFrames}/3 · 화살촉 클릭 차단"
                         updateNotification(autoPlayStatus)
                     }
                     return
