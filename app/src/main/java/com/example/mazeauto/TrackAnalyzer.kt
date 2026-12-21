@@ -53,7 +53,7 @@ object TrackAnalyzer {
             // Include anti-aliased edges and slightly softened strokes. The
             // previous 75/75/110 cutoff was too strict for thin diagonal walls
             // after screen scaling and could leave a false-clear ray.
-            darkInk[i] = r < 110 && g < 110 && b < 145
+            darkInk[i] = r < 145 && g < 145 && b < 175
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
@@ -64,22 +64,14 @@ object TrackAnalyzer {
         // The maze walls are outlined tubes, so a cross-section may contain
         // two separated dark edges rather than a solid run of pixels.
         val step = max(0.65f, 0.65f * scale)
-        // Widen the perpendicular sampling lane to tolerate small head-center
-        // errors and diagonal/anti-aliased walls. Keep a two-hit requirement:
-        // a single isolated dark pixel must not classify a path as blocked.
+        // Sample a narrow perpendicular lane. One dark pixel is sufficient:
+        // a thin/diagonal wall can cross the ray in only one sampled pixel.
         val halfWidth = max(7, (10f * scale).toInt())
-        val blockerSamples = 2
 
-        fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean {
-            var hits = 0
-            for (offset in -halfWidth..halfWidth) {
-                val sx = if (dx == 0f) x + offset else x
-                val sy = if (dy == 0f) y + offset else y
-                if (sx in 0 until bounds.width && sy in 0 until bounds.height &&
-                    darkInk[sy * bounds.width + sx]) hits++
-            }
-            return hits >= blockerSamples
-        }
+        fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean =
+            ObstacleRaySampler.hasDarkStroke(
+                darkInk, bounds.width, bounds.height, x, y, dx, dy, halfWidth
+            )
 
         return arrows.map { arrow ->
             val (dx, dy) = when (arrow.direction) {
