@@ -64,6 +64,10 @@ class MazeCaptureService : Service() {
     private var pendingWaitFrames = 0
     private var pendingArrowInkBefore = 0
     private var tapVerificationFailures = 0
+    // Arrows that turned red / remained after a dispatched tap are treated as
+    // failed for the current board state. Reconsider them only after another
+    // arrow is confirmed removed and the obstacle layout may have changed.
+    private val failedArrowKeys = linkedSetOf<String>()
     private var autoPlayStatus = "자동 클릭 꺼짐"
     private var gridActivationInProgress = false
     private var gridTapSent = false
@@ -157,6 +161,7 @@ class MazeCaptureService : Service() {
             initialArrowCount = 0
             currentArrowCount = 0
             removedArrowCount = 0
+            failedArrowKeys.clear()
             cachedArrows = null
             cachedDependencies = emptyList()
             cachedPathChecks = emptyList()
@@ -594,6 +599,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
     }
 
+
+    private fun arrowFailureKey(arrow: DetectedArrow): String =
+        "${arrow.direction.name}:${(arrow.x / 8f).toInt()}:${(arrow.y / 8f).toInt()}"
 
     private fun countArrowHeadInk(
         bitmap: Bitmap,
@@ -1073,6 +1081,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 stableFrames = 0
                 previousStableArrows = emptyList()
                 removedArrowCount++
+                // A confirmed removal changes the obstacle layout. Failed/red
+                // arrows may now have an open exit path, so re-evaluate them.
+                failedArrowKeys.clear()
                 currentArrowCount = arrows.size
                 gridRebuildPending = true
                 gridMissingFrames = 0
@@ -1085,9 +1096,17 @@ updateNotification("화면 캡처가 시작되었습니다.")
             }
             pendingWaitFrames++
             if (pendingWaitFrames >= 2) {
-                autoPlayEnabled = false
+                val failed = pending
+                failedArrowKeys.add(arrowFailureKey(failed))
+                tapVerificationFailures++
+                appendLog("제거 실패/빨간 화살촉 기록: ${failed.direction} (${failed.x.toInt()},${failed.y.toInt()}) · 현재 보드에서 재클릭 제외 · 실패 ${failedArrowKeys.size}개")
                 pendingTap = null
-                autoPlayStatus = "자동 클릭 안전 중단 · 누른 화살표가 사라지지 않음"
+                pendingWaitFrames = 0
+                // Do not stop the whole run for one blocked arrow. Continue
+                // with other independently clear arrows; retry this one only
+                // after a confirmed removal changes the board.
+                stableFrames = 2
+                autoPlayStatus = "제거 실패 화살촉 ${failedArrowKeys.size}개 보류 · 다른 안전 후보 탐색"
                 updateNotification(autoPlayStatus)
             }
             return
@@ -1129,6 +1148,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val selectedCheck = pathChecks
             .asSequence()
             .filter { it.clear == true && it.arrow.confidence >= 0.58 }
+            .filter { arrowFailureKey(it.arrow) !in failedArrowKeys }
             .sortedByDescending { it.arrow.confidence }
             .firstOrNull { countArrowHeadInk(bitmap, it.arrow, bounds) >= 8 }
         val candidate = selectedCheck?.arrow
