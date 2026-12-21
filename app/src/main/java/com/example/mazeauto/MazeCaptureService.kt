@@ -67,7 +67,7 @@ class MazeCaptureService : Service() {
     // Arrows that turned red / remained after a dispatched tap are treated as
     // failed for the current board state. Reconsider them only after another
     // arrow is confirmed removed and the obstacle layout may have changed.
-    private val failedArrowKeys = linkedSetOf<String>()
+    private val failedArrowPositions = mutableListOf<DetectedArrow>()
     private var autoPlayStatus = "자동 클릭 꺼짐"
     private var gridActivationInProgress = false
     private var gridTapSent = false
@@ -163,7 +163,7 @@ class MazeCaptureService : Service() {
             initialArrowCount = 0
             currentArrowCount = 0
             removedArrowCount = 0
-            failedArrowKeys.clear()
+            failedArrowPositions.clear()
             cachedArrows = null
             cachedDependencies = emptyList()
             cachedPathChecks = emptyList()
@@ -1100,7 +1100,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 removedArrowCount++
                 // A confirmed removal changes the obstacle layout. Failed/red
                 // arrows may now have an open exit path, so re-evaluate them.
-                failedArrowKeys.clear()
+                failedArrowPositions.clear()
                 currentArrowCount = arrows.size
                 gridRebuildPending = true
                 gridMissingFrames = 0
@@ -1114,9 +1114,16 @@ updateNotification("화면 캡처가 시작되었습니다.")
             pendingWaitFrames++
             if (pendingWaitFrames >= 2) {
                 val failed = pending
-                failedArrowKeys.add(arrowFailureKey(failed))
+                val alreadyTracked = failedArrowPositions.any {
+                    it.direction == failed.direction &&
+                        kotlin.math.hypot(
+                            (it.x - failed.x).toDouble(),
+                            (it.y - failed.y).toDouble()
+                        ) <= 30.0
+                }
+                if (!alreadyTracked) failedArrowPositions.add(failed)
                 tapVerificationFailures++
-                appendLog("제거 실패/빨간 화살촉 기록: ${failed.direction} (${failed.x.toInt()},${failed.y.toInt()}) · 현재 보드에서 재클릭 제외 · 실패 ${failedArrowKeys.size}개")
+                appendLog("제거 실패/빨간 화살촉 기록: ${failed.direction} (${failed.x.toInt()},${failed.y.toInt()}) · 위치 오차 30px 이내 재클릭 제외 · 실패 ${failedArrowPositions.size}개")
                 pendingTap = null
                 pendingWaitFrames = 0
                 // Do not stop the whole run for one blocked arrow. Continue
@@ -1165,7 +1172,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val selectedCheck = pathChecks
             .asSequence()
             .filter { it.clear == true && it.arrow.confidence >= 0.58 }
-            .filter { arrowFailureKey(it.arrow) !in failedArrowKeys }
+            .filter { candidate ->
+                failedArrowPositions.none { failed ->
+                    failed.direction == candidate.arrow.direction &&
+                        kotlin.math.hypot(
+                            (failed.x - candidate.arrow.x).toDouble(),
+                            (failed.y - candidate.arrow.y).toDouble()
+                        ) <= 30.0
+                }
+            }
             .sortedByDescending { it.arrow.confidence }
             .firstOrNull { countArrowHeadInk(bitmap, it.arrow, bounds) >= 8 }
         val candidate = selectedCheck?.arrow
@@ -1175,11 +1190,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
         if (candidate == null) {
             val safePathCount = pathChecks.count { it.clear == true && it.arrow.confidence >= 0.58 }
+            val heldFailedCount = failedArrowPositions.size
             appendLog("클릭 보류: 화살촉 픽셀 기준을 통과한 안전 후보 없음 · 안전경로 $safePathCount · 통과 $clearCount · 차단 $blockedCount")
             autoPlayStatus = if (safePathCount > 0) {
                 "안전 경로는 있으나 화살촉 픽셀 부족 · 다음 화면 프레임에서 재확인"
             } else {
-                "안전한 제거 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 터치 보류"
+                "안전 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 실패 보류 $heldFailedCount · 터치 보류"
             }
             updateNotification(autoPlayStatus)
             return
