@@ -449,7 +449,8 @@ updateNotification("화면 캡처가 시작되었습니다.")
                                 gridAnalysisEnabled = false
                                 gridRebuildPending = false
                                 autoPlayStatus = "격자 재생성 실패 · # 버튼 3회 시도 후 안전 중단"
-                                updateNotification(autoPlayStatus)                                return
+                                updateNotification(autoPlayStatus)
+                                return
                             }
                             autoPlayStatus = "격자 미확인 · # 버튼 재시도 ${gridRebuildRetryCount}/3"
                             updateNotification(autoPlayStatus)
@@ -873,14 +874,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
         val gridDetected = activationBoard != null &&
             hasVisibleGrid(bitmap, activationBoard)
-        if (gridDetected) {
-            gridActivationStableFrames++
-        } else {
-            gridActivationStableFrames = 0
-        }
+        if (gridDetected) gridActivationStableFrames++ else gridActivationStableFrames = 0
 
-        // Partial guide lines are not a completed grid. Require the full
-        // signature to persist across several captured frames before taps.
+        // Never allow arrow taps after detecting only a partial guide grid.
         if (gridActivationStableFrames >= 3) {
             gridActivationInProgress = false
             gridTapSent = false
@@ -904,7 +900,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
         if (gridWaitFrames % 15 == 0) {
             autoPlayStatus = if (gridDetected) {
-                "격자 전체 생성 확인 중 · 안정 프레임 ${gridActivationStableFrames}/3"
+                "격자 전체 생성 확인 중 · 안정 프레임 $gridActivationStableFrames/3"
             } else {
                 "격자 생성 중 · 부분 격자 감지 · 화살촉 클릭 차단"
             }
@@ -918,6 +914,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             updateNotification(autoPlayStatus)
         }
     }
+
     // Compare successive maze masks. A decrease in dark maze-stroke pixels
     // is reported as a possible disappearing path; it never triggers a tap.
     private fun countDisappearedMazePixels(bitmap: Bitmap, bounds: MazeBoardBounds): Int {
@@ -1017,9 +1014,6 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
         val activeRows = rowHits.count { it >= rowThreshold }
         val activeCols = colHits.count { it >= colThreshold }
-        // Four active rows/columns can occur while the grid is only partial.
-        // Require wider coverage and more guide dots; caller also requires
-        // three consecutive stable frames before enabling arrow removal.
         return totalHits >= 420 && activeRows >= 8 && activeCols >= 8
     }
 
@@ -1371,3 +1365,336 @@ updateNotification("화면 캡처가 시작되었습니다.")
         }
         triangle.close()
         canvas.drawPath(triangle, headPaint)
+        canvas.drawPath(triangle, headOutlinePaint)
+
+        // Keep the red circle/text as a diagnostic label, but make the
+        // detected triangular arrowhead unmistakably orange.
+        arrowPaint.color = Color.RED
+        canvas.drawCircle(arrow.x, arrow.y, 15f, arrowPaint)
+        arrowPaint.style = Paint.Style.FILL
+        canvas.drawText(arrow.direction.name, arrow.x + 16f, arrow.y - 16f, arrowPaint)
+        arrowPaint.style = Paint.Style.STROKE
+    }
+
+    var savedUri: android.net.Uri? = null
+    return try {
+        val fileName = "MazeDetection_${System.currentTimeMillis()}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MazeAuto")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+
+        val uri = contentResolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values
+        ) ?: throw IllegalStateException("갤러리 파일 항목 생성 실패")
+        savedUri = uri
+
+        val compressed = contentResolver.openOutputStream(uri, "w")?.use { stream ->
+            output.compress(Bitmap.CompressFormat.PNG, 100, stream)
+        } ?: false
+        if (!compressed) throw IllegalStateException("PNG 이미지 기록 실패")
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val publish = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            val updated = contentResolver.update(uri, publish, null, null)
+            if (updated <= 0) throw IllegalStateException("갤러리 공개 처리 실패")
+        }
+
+        updateNotification("분석 캡처 저장 완료 · 갤러리 > 앨범 > MazeAuto")
+        true
+    } catch (e: Exception) {
+        savedUri?.let { uri ->
+            try { contentResolver.delete(uri, null, null) } catch (_: Exception) {}
+        }
+        updateNotification("분석 캡처 저장 실패 · ${e.javaClass.simpleName}: ${e.message}")
+        false
+    } finally {
+        output.recycle()
+    }
+}
+
+    private fun releaseCapture(stopProjection: Boolean) {
+        virtualDisplay?.release()
+        virtualDisplay = null
+
+        reader?.setOnImageAvailableListener(null, null)
+        reader?.close()
+        reader = null
+
+        val currentProjection = projection
+        projection = null
+
+        if (stopProjection) {
+            currentProjection?.stop()
+        }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        return Notification.Builder(this, "maze_capture")
+            .setContentTitle("미로 화면 분석")
+            .setContentText(message)
+            .setStyle(
+                Notification.BigTextStyle().bigText(message)
+            )
+            .setSmallIcon(android.R.drawable.ic_menu_search)
+            .build()
+    }
+
+    private fun isAutoplayRunning(): Boolean =
+        autoPlayEnabled || gridActivationInProgress || gridAnalysisEnabled
+
+    private fun showProgressOverlay() {
+        if (Build.VERSION.SDK_INT < 23 || !Settings.canDrawOverlays(this)) return
+        if (overlayView != null) { updateProgressOverlay(overlayStatus); return }
+        try {
+            val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+            val root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(10, 8, 10, 8)
+                background = GradientDrawable().apply {
+                    setColor(Color.argb(232, 25, 31, 44))
+                    cornerRadius = 18f
+                    setStroke(1, Color.argb(170, 150, 170, 210))
+                }
+                elevation = 10f
+            }
+            val header = TextView(this).apply {
+                text = "MazeAuto · 진행창 (끌어서 이동)"
+                setTextColor(Color.WHITE); textSize = 12f; setPadding(8, 5, 8, 8)
+            }
+            val status = TextView(this).apply {
+                setTextColor(Color.WHITE); textSize = 11f; setPadding(8, 5, 8, 7)
+            }
+            val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            val toggle = Button(this).apply {
+                textSize = 11f; isAllCaps = false
+                setOnClickListener {
+                    val actionName = if (isAutoplayRunning()) ACTION_AUTOPLAY_OFF else ACTION_AUTOPLAY_ON
+                    startService(Intent(this@MazeCaptureService, MazeCaptureService::class.java).apply { action = actionName })
+                }
+            }
+            val logs = Button(this).apply {
+                text = "로그"
+                textSize = 11f; isAllCaps = false
+                setOnClickListener { showLogDialog() }
+            }
+            val collapse = Button(this).apply {
+                textSize = 11f; isAllCaps = false
+                setOnClickListener { overlayCollapsed = !overlayCollapsed; updateProgressOverlay(overlayStatus) }
+            }
+            controls.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            controls.addView(logs, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            controls.addView(collapse, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            root.addView(header); root.addView(controls); root.addView(status)
+
+            val windowType = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                PixelFormat.TRANSLUCENT
+            ).apply { gravity = Gravity.TOP or Gravity.START; x = 12; y = 150 }
+
+            var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var dragged = false
+            header.setOnTouchListener { _, event ->
+                when (event.action) {
+                    MotionEvent.ACTION_DOWN -> {
+                        downX = event.rawX; downY = event.rawY; startX = params.x; startY = params.y; dragged = false; true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = (event.rawX - downX).toInt(); val dy = (event.rawY - downY).toInt()
+                        if (kotlin.math.abs(dx) > 6 || kotlin.math.abs(dy) > 6) dragged = true
+                        if (dragged) { params.x = startX + dx; params.y = startY + dy; try { wm.updateViewLayout(root, params) } catch (_: Exception) {} }
+                        true
+                    }
+                    MotionEvent.ACTION_UP -> {
+                        if (!dragged) { overlayCollapsed = !overlayCollapsed; updateProgressOverlay(overlayStatus) }
+                        true
+                    }
+                    else -> true
+                }
+            }
+            wm.addView(root, params)
+            overlayWindowManager = wm; overlayView = root; overlayStatusView = status; overlayToggleButton = toggle
+            updateProgressOverlay(overlayStatus)
+        } catch (_: Exception) {
+            overlayView = null; overlayStatusView = null; overlayToggleButton = null; overlayWindowManager = null
+        }
+    }
+
+    private fun readFullLog(): String = synchronized(logLock) {
+        runCatching { openFileInput("mazeauto.log").bufferedReader().use { it.readText() } }.getOrDefault("")
+    }
+
+    private fun appendLog(message: String) {
+        if (message.isBlank()) return
+        val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.KOREA).format(Date())
+        synchronized(logLock) {
+            runCatching {
+                openFileOutput("mazeauto.log", MODE_APPEND).bufferedWriter().use {
+                    it.append("[").append(stamp).append("] ").append(message).append(10.toChar())
+                }
+            }
+        }
+    }
+
+    private fun showLogDialog() {
+        if (logWindowView != null) return
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 12, 14, 12)
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(25, 31, 44)); cornerRadius = 18f
+                setStroke(2, Color.rgb(125, 145, 190))
+            }
+        }
+        val header = TextView(this).apply {
+            text = "MazeAuto 전체 실행 로그"; setTextColor(Color.WHITE)
+            textSize = 16f; setPadding(8, 6, 8, 12)
+        }
+        val content = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 11f; setTextIsSelectable(true)
+            setPadding(8, 8, 8, 8)
+            text = readFullLog().ifBlank { "기록된 로그가 없습니다." }
+        }
+        val scroll = ScrollView(this).apply { addView(content); setBackgroundColor(Color.rgb(35, 42, 58)) }
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val copy = Button(this).apply {
+            text = "전체 복사"; isAllCaps = false
+            setOnClickListener {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("MazeAuto 전체 로그", content.text))
+                text = "복사 완료"
+            }
+        }
+        val refresh = Button(this).apply {
+            text = "새로고침"; isAllCaps = false
+            setOnClickListener {
+                content.text = readFullLog().ifBlank { "기록된 로그가 없습니다." }
+                scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            }
+        }
+        val clear = Button(this).apply {
+            text = "기록 삭제"; isAllCaps = false
+            setOnClickListener {
+                if (text == "기록 삭제") {
+                    text = "삭제 확인"
+                    header.text = "로그 전체 삭제 · 한 번 더 누르면 삭제됩니다"
+                } else {
+                    val result = synchronized(logLock) {
+                        runCatching {
+                            openFileOutput("mazeauto.log", MODE_PRIVATE).use { it.flush() }
+                            true
+                        }.getOrDefault(false)
+                    }
+                    content.text = if (result) "기록된 로그가 없습니다." else "로그 삭제 실패 · 다시 시도하세요"
+                    header.text = if (result) "MazeAuto 전체 실행 로그 · 삭제 완료" else "MazeAuto 전체 실행 로그"
+                    text = "기록 삭제"
+                    scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+                }
+            }
+        }
+        val close = Button(this).apply { text = "닫기"; isAllCaps = false; setOnClickListener { closeLogWindow() } }
+        buttons.addView(copy, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(refresh, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(clear, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        buttons.addView(close, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(header)
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        root.addView(buttons)
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.94f).toInt(),
+            (resources.displayMetrics.heightPixels * 0.78f).toInt(),
+            type, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN, PixelFormat.TRANSLUCENT
+        ).apply { gravity = Gravity.CENTER }
+        try {
+            wm.addView(root, params); logWindowView = root
+            scroll.post { scroll.fullScroll(View.FOCUS_DOWN) }
+            appendLog("전체 로그 창 열기")
+        } catch (e: Exception) {
+            appendLog("로그 창 열기 실패: ${e.javaClass.simpleName}: ${e.message}")
+            logWindowView = null
+        }
+    }
+
+    private fun closeLogWindow() {
+        val view = logWindowView ?: return
+        runCatching { (getSystemService(WINDOW_SERVICE) as WindowManager).removeView(view) }
+        logWindowView = null
+    }
+
+    private fun updateProgressOverlay(message: String) {
+        appendLog(message)
+        overlayStatus = message
+        val status = overlayStatusView ?: return
+        val running = isAutoplayRunning()
+        overlayToggleButton?.text = if (running) "자동클릭 정지" else "자동클릭 시작"
+        status.visibility = View.VISIBLE
+        val stageElapsed = if (stageStartedAt > 0L) System.currentTimeMillis() - stageStartedAt else 0L
+        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(90.0)
+        status.text = if (overlayCollapsed) {
+            "${if (running) "실행 중" else "대기"} · 제거 $removedArrowCount/$initialArrowCount · 단계 ${"%.1f".format(stageSeconds)}/90초 · 분석 ${lastAnalysisDurationMs}ms"
+        } else {
+            "상태: ${if (running) "실행 중" else "대기"}\n" +
+                "$message\n" +
+                "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
+                "제거 완료: $removedArrowCount\n" +
+                "단계 경과: ${"%.1f".format(stageSeconds)}/90초\n" +
+                "최근 분석: ${lastAnalysisDurationMs}ms (제한 5초)\n" +
+                "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}"
+        }
+        val controls = overlayView?.getChildAt(1) as? LinearLayout
+        (controls?.getChildAt(1) as? Button)?.text = if (overlayCollapsed) "펼치기" else "접기"
+    }
+
+    private fun removeProgressOverlay() {
+        val view = overlayView ?: return
+        try { overlayWindowManager?.removeView(view) } catch (_: Exception) {}
+        overlayView = null; overlayStatusView = null; overlayToggleButton = null; overlayWindowManager = null
+    }
+
+    private fun updateNotification(message: String) {
+        val manager =
+            getSystemService(NotificationManager::class.java)
+
+        manager.notify(7, buildNotification(message))
+        if (overlayView == null && gridActivationInProgress) showProgressOverlay()
+        updateProgressOverlay(message)
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(
+                "maze_capture",
+                "미로 화면 분석",
+                NotificationManager.IMPORTANCE_LOW
+            )
+
+            getSystemService(NotificationManager::class.java)
+                .createNotificationChannel(channel)
+        }
+    }
+
+    override fun onDestroy() {
+        closeLogWindow()
+        removeProgressOverlay()
+        releaseCapture(true)
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        const val ACTION_AUTOPLAY_ON = "com.example.mazeauto.AUTOPLAY_ON"
+        const val ACTION_AUTOPLAY_OFF = "com.example.mazeauto.AUTOPLAY_OFF"
+    }
+}
