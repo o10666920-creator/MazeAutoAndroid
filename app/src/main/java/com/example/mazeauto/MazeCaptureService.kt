@@ -72,6 +72,7 @@ class MazeCaptureService : Service() {
     private var gridActivationInProgress = false
     // Keep watching after a clear so the next stage can be initialized automatically.
     private var awaitingNextStage = false
+    private val nextStageGate = NextStageGate(requiredFrames = 2)
     private var gridTapSent = false
     private var gridWaitFrames = 0
     private var gridActivationStableFrames = 0
@@ -361,7 +362,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 if (nextBounds == null) return
                 val nextBoard = Rect(nextBounds.left, nextBounds.top, nextBounds.width, nextBounds.height)
                 val nextArrows = arrowVision.detect(bitmap, nextBoard)
-                if (nextArrows.isEmpty()) {
+                if (!nextStageGate.observe(nextArrows.size)) {
                     if (frameCount % 30L == 0L) {
                         autoPlayStatus = "다음 단계 미로 대기 · 새 화살촉 탐색 중"
                         updateNotification(autoPlayStatus)
@@ -370,6 +371,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 }
                 // Discard every cached result from the completed stage before normal setup.
                 awaitingNextStage = false
+                nextStageGate.reset()
                 gridActivationInProgress = true
                 gridAnalysisEnabled = false
                 autoPlayEnabled = false
@@ -1250,6 +1252,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 autoPlayStatus = "단계 클리어 · 다음 단계 미로 대기"
                 appendLog("단계 클리어 확인: ${removedArrowCount}/${initialArrowCount} · 다음 단계 자동 탐색 대기")
                 awaitingNextStage = true
+                nextStageGate.reset()
                 cachedArrows = null
                 cachedDependencies = emptyList()
                 cachedPathChecks = emptyList()
