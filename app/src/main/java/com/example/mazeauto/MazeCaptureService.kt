@@ -1155,6 +1155,16 @@ updateNotification("화면 캡처가 시작되었습니다.")
     ) {
         if (!autoPlayEnabled) return
 
+        // Fail closed: never dispatch an arrow tap while the guide grid is
+        // absent or only partially rendered. Recheck visibility at the final
+        // autoplay boundary so stale state cannot authorize a click.
+        val activeBoard = Rect(bounds.left, bounds.top, bounds.width, bounds.height)
+        if (!hasVisibleGrid(bitmap, activeBoard)) {
+            autoPlayStatus = "격자 완전성 재확인 중 · 전체 격자 미확인 · 화살촉 클릭 차단"
+            updateNotification(autoPlayStatus)
+            return
+        }
+
         val accessibility = MazeAccessibilityService.instance
         if (accessibility == null) {
             appendLog("자동클릭 중단: 접근성 서비스 인스턴스가 null")
