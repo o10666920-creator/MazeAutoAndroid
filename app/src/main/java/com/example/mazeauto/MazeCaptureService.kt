@@ -392,11 +392,13 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         inkAfter <= pendingArrowInkBefore - requiredDrop
                     if (actuallyDisappeared) {
                         finishCachedArrowRemoval("실제 화살촉 사라짐 확인 · 제거 $removedArrowCount/$initialArrowCount")
-                        // If the guide grid remains visible, continue analysis
-                        // immediately instead of spending a frame in a rebuild-only
-                        // state. Rebuild only when the grid actually disappeared.
-                        gridRebuildPending = !hasVisibleGrid(bitmap, boardRect)
+                        // Every confirmed removal must pass the same grid
+                        // completeness gate, even when some guide dots remain
+                        // visible. Partial/stale grids must never authorize the
+                        // next arrow tap.
+                        gridRebuildPending = true
                         gridRebuildWaitFrames = 0
+                        gridRebuildStableFrames = 0
                         gridMissingFrames = 0
                     } else {
                         pendingWaitFrames++
@@ -1124,6 +1126,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 gridRebuildPending = true
                 gridMissingFrames = 0
                 gridRebuildWaitFrames = 0
+                gridRebuildStableFrames = 0
                 gridRebuildTapSent = false
                 gridRebuildRetryCount = 0
                 autoPlayStatus = "화살표 제거 확인 · 격자 재생성 대기"
