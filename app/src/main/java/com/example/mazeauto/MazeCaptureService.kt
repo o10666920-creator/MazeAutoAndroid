@@ -132,6 +132,15 @@ class MazeCaptureService : Service() {
             }
             autoPlayEnabled = false
             gridAnalysisEnabled = false
+            // Clear stale removal/grid-rebuild state from the previous run.
+            // Otherwise the overlay can claim "grid rebuilding" while autoplay
+            // has actually stopped and the new stage has not detected arrows.
+            gridRebuildPending = false
+            gridMissingFrames = 0
+            gridRebuildWaitFrames = 0
+            gridRebuildTapSent = false
+            gridRebuildRetryCount = 0
+            hashTapInProgress = false
             gridActivationInProgress = true
             debugImageSaved = false
             gridTapSent = false
@@ -172,7 +181,13 @@ class MazeCaptureService : Service() {
             gridActivationInProgress = false
             gridAnalysisEnabled = false
             gridTapSent = false
+            gridRebuildPending = false
+            gridMissingFrames = 0
+            gridRebuildWaitFrames = 0
+            gridRebuildTapSent = false
+            hashTapInProgress = false
             pendingTap = null
+            pendingWaitFrames = 0
             stableFrames = 0
             updateNotification("자동 클릭 중지됨")
             return START_STICKY
