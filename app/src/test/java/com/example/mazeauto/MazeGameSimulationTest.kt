@@ -151,4 +151,53 @@ class MazeGameSimulationTest {
         assertTrue(ZoomScaleVerifier.isVerified(originalWidth, originalHeight, 1300, 1700))
     }
 
+
+    @Test
+    fun autoplaySelectorNeverChoosesBlockedOrUnknownPaths() {
+        val blockedHighConfidence = TrackAnalyzer.PathCheck(
+            DetectedArrow(100f, 100f, Direction.LEFT, 0.99),
+            false, 100f, 100f, 0f, 100f
+        )
+        val unknownHigherConfidence = TrackAnalyzer.PathCheck(
+            DetectedArrow(200f, 100f, Direction.RIGHT, 0.98),
+            null, 200f, 100f, 400f, 100f
+        )
+        val clearLowerConfidence = TrackAnalyzer.PathCheck(
+            DetectedArrow(300f, 100f, Direction.UP, 0.77),
+            true, 300f, 80f, 300f, 0f
+        )
+
+        val selected = AutoPlayCandidateSelector.select(
+            listOf(blockedHighConfidence, unknownHigherConfidence, clearLowerConfidence)
+        )
+
+        assertEquals(clearLowerConfidence, selected)
+        assertTrue(selected?.clear == true)
+    }
+
+    @Test
+    fun autoplaySelectorReturnsNoCandidateWhenAllPathsAreBlockedOrUnknown() {
+        val checks = listOf(
+            TrackAnalyzer.PathCheck(
+                DetectedArrow(100f, 100f, Direction.LEFT, 0.99),
+                false, 100f, 100f, 0f, 100f
+            ),
+            TrackAnalyzer.PathCheck(
+                DetectedArrow(200f, 100f, Direction.RIGHT, 0.99),
+                null, 200f, 100f, 400f, 100f
+            )
+        )
+
+        assertEquals(null, AutoPlayCandidateSelector.select(checks))
+    }
+
+    @Test
+    fun autoplaySelectorRejectsClearButLowConfidencePath() {
+        val lowConfidence = TrackAnalyzer.PathCheck(
+            DetectedArrow(100f, 100f, Direction.DOWN, 0.57),
+            true, 100f, 120f, 100f, 400f
+        )
+        assertEquals(null, AutoPlayCandidateSelector.select(listOf(lowConfidence)))
+    }
+
 }
