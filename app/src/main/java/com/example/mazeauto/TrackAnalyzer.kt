@@ -94,22 +94,31 @@ object TrackAnalyzer {
                 Direction.RIGHT -> bounds.width - 1f - localX
             }.coerceAtLeast(0f)
 
+            // If the arrow tip is already outside the detected board, or
+            // there is only a tiny fragment of ray left, we have not actually
+            // inspected an exit lane. Treat it as unknown/blocked, never clear.
+            // This prevents maxDistance == 0 from becoming a false-safe path.
+            val minimumObservableDistance = max(8f * scale, step * 4f)
+            val rayObservable = localX >= 0f && localX < bounds.width &&
+                localY >= 0f && localY < bounds.height &&
+                maxDistance >= minimumObservableDistance
+
             var blockedAt: Float? = null
             var d = 1f * scale
             // A wall may cross the exit lane at only one narrow point.
             // Evaluate each cross-section independently; do not require
             // consecutive hits along the ray, which misses diagonal walls.
-            while (d < maxDistance && blockedAt == null) {
+            while (rayObservable && d < maxDistance && blockedAt == null) {
                 val x = (localX + dx * d).toInt()
                 val y = (localY + dy * d).toInt()
                 if (hasDarkStroke(x, y, dx, dy)) blockedAt = d
                 d += step
             }
 
-            val endDistance = blockedAt ?: maxDistance
+            val endDistance = blockedAt ?: if (rayObservable) maxDistance else 0f
             PathCheck(
                 arrow = arrow,
-                clear = blockedAt == null,
+                clear = rayObservable && blockedAt == null,
                 startX = startX,
                 startY = startY,
                 endX = bounds.left + localX + dx * endDistance,
