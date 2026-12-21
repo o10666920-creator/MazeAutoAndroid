@@ -57,9 +57,14 @@ object TrackAnalyzer {
         // DetectedArrow coordinates are the center of the triangular head.
         // Begin just beyond its tip, then scan the straight exit lane to edge.
         val tipOffset = 13.5f * scale
-        val step = max(1f, 1.5f * scale)
+        // Sample the exit ray more densely and accept the two dark tube
+        // edges that form an outlined obstacle. Requiring halfWidth hits
+        // missed real blockers because maze tracks are hollow outlines,
+        // not solid strokes. Two adjacent ray samples still reject isolated
+        // antialiasing specks while detecting narrow crossings reliably.
+        val step = max(1f, 1.0f * scale)
         val halfWidth = max(2, (3f * scale).toInt())
-        val blockerSamples = max(2, halfWidth)
+        val blockerSamples = 2
 
         fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean {
             var hits = 0
