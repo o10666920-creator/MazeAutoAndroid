@@ -50,10 +50,10 @@ object TrackAnalyzer {
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
             val b = android.graphics.Color.blue(color)
-            // Include anti-aliased edges and slightly softened strokes. The
-            // previous 75/75/110 cutoff was too strict for thin diagonal walls
-            // after screen scaling and could leave a false-clear ray.
-            darkInk[i] = r < 145 && g < 145 && b < 175
+            // Include anti-aliased edges and softened dark-navy strokes. Use a
+            // conservative color threshold so faint/anti-aliased obstacle edges
+            // cannot silently turn a blocked exit into a clear one.
+            darkInk[i] = r < 165 && g < 165 && b < 190
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
@@ -63,10 +63,12 @@ object TrackAnalyzer {
         // Start beyond the triangular head and scan densely to the board edge.
         // The maze walls are outlined tubes, so a cross-section may contain
         // two separated dark edges rather than a solid run of pixels.
-        val step = max(0.65f, 0.65f * scale)
-        // Sample a narrow perpendicular lane. One dark pixel is sufficient:
-        // a thin/diagonal wall can cross the ray in only one sampled pixel.
-        val halfWidth = max(7, (10f * scale).toInt())
+        val step = max(0.5f, 0.5f * scale)
+        // Sample a wider perpendicular lane. One dark pixel is sufficient:
+        // thin/diagonal obstacle edges and slight head-center offsets must
+        // still block the exit. This intentionally prefers false-blocked
+        // candidates over unsafe false-clear clicks.
+        val halfWidth = max(10, (16f * scale).toInt())
 
         fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean =
             ObstacleRaySampler.hasDarkStroke(
