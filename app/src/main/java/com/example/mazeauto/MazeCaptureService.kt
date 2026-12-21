@@ -648,8 +648,14 @@ updateNotification("화면 캡처가 시작되었습니다.")
             val bounds = MazeFramePipeline.lastBoardBounds
             if (bounds == null) {
                 mazeReadyFrames = 0
-                autoPlayStatus = "미로판 로딩 대기 · 화면 영역 탐색 중"
-                if (frameCount % 15L == 0L) updateNotification(autoPlayStatus)
+                val candidate = MazeFramePipeline.candidateBoardBounds
+                val stable = MazeFramePipeline.candidateBoardStableFrames
+                autoPlayStatus = if (candidate != null) {
+                    "미로 재탐색 중 · 후보 ${candidate.width}x${candidate.height} · 안정화 $stable/4"
+                } else {
+                    "미로 재탐색 중 · 후보 없음 · 화면 ${bitmap.width}x${bitmap.height}"
+                }
+                if (frameCount % 5L == 0L) updateNotification(autoPlayStatus)
                 return
             }
             // Do not run the expensive arrow detector before zoom/grid setup.
@@ -741,7 +747,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     }
                     updateNotification(autoPlayStatus)
                 } else if (zoomWaitFrames % 3 == 0) {
-                    autoPlayStatus = "줌 아웃 실제 적용 확인 중 $zoomWaitFrames/12"
+                    autoPlayStatus = "줌 검증 $zoomWaitFrames/12 · 원본 ${zoomOriginalBoardWidth}x${zoomOriginalBoardHeight} · 현재 ${bounds.width}x${bounds.height}"
                     updateNotification(autoPlayStatus)
                 }
                 return
