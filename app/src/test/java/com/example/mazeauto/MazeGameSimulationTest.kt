@@ -215,4 +215,12 @@ class MazeGameSimulationTest {
         assertTrue(gate.observe(42))
     }
 
+    @Test
+    fun arrowCountSafetyRejectsMoreDetectedHeadsThanCanRemain() {
+        assertTrue(ArrowCountSafety.isPlausible(157, 8, 149))
+        assertFalse(ArrowCountSafety.isPlausible(157, 8, 158))
+        assertFalse(ArrowCountSafety.isPlausible(157, 157, 1))
+        assertTrue(ArrowCountSafety.isPlausible(0, 0, 157))
+    }
+
 }
