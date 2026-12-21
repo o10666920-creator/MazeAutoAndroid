@@ -404,8 +404,24 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         pendingWaitFrames++
                         if (pendingWaitFrames >= 8) {
                             val inkBefore = pendingArrowInkBefore
+                            val failed = tappedArrow
+                            // Record this exact arrow position before clearing pending state.
+                            // A dispatched gesture with unchanged head pixels must not
+                            // cause the same arrow to be selected again on the fresh scan.
+                            if (failed != null) {
+                                val alreadyTracked = failedArrowPositions.any {
+                                    it.direction == failed.direction &&
+                                        kotlin.math.hypot(
+                                            (it.x - failed.x).toDouble(),
+                                            (it.y - failed.y).toDouble()
+                                        ) <= 30.0
+                                }
+                                if (!alreadyTracked) failedArrowPositions.add(failed)
+                                appendLog("8프레임 제거 검증 실패 화살표 보류: ${failed.direction} (${failed.x.toInt()},${failed.y.toInt()}) · 보류 ${failedArrowPositions.size}개")
+                            }
                             // Gesture dispatch is not proof of game-level removal.
-                            // Discard cached vision/path data and retry once from a fresh frame.
+                            // Discard cached vision/path data and retry from a fresh frame,
+                            // while excluding the failed position until another arrow clears.
                             tapVerificationFailures++
                             pendingTap = null
                             gridRebuildPending = false
