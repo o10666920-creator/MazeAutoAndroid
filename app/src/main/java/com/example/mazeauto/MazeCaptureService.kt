@@ -994,9 +994,9 @@ updateNotification("화면 캡처가 시작되었습니다.")
     }
 
     private fun hasVisibleGrid(bitmap: Bitmap, board: Rect): Boolean {
-        // The actual guide grid is rendered as small, separated lavender dots.
-        // Long pale horizontal/vertical strokes are maze artwork or UI lines,
-        // not proof that the guide grid has been generated.
+        // Restore the line-based detector that matched the game's actual
+        // lavender horizontal/vertical guide-grid rendering. The dot-only
+        // connected-component detector rejected these long guide lines.
         val marginX = (board.width * 0.18f).toInt().coerceAtLeast(12)
         val marginY = (board.height * 0.18f).toInt().coerceAtLeast(12)
         val left = (board.x - marginX).coerceIn(0, bitmap.width)
@@ -1005,125 +1005,34 @@ updateNotification("화면 캡처가 시작되었습니다.")
         val bottom = (board.y + board.height + marginY).coerceIn(top, bitmap.height)
         val width = right - left
         val height = bottom - top
-        if (width < 20 || height < 20) return false
+        if (width <= 0 || height <= 0) return false
 
-        // Downsample by two for bounded CPU/memory use. Connected components
-        // let us distinguish round guide dots from long connected grid-like lines.
-        val sampleWidth = (width + 1) / 2
-        val sampleHeight = (height + 1) / 2
-        val total = sampleWidth * sampleHeight
-        val mask = BooleanArray(total)
-        for (sy in 0 until sampleHeight) {
-            val y = top + sy * 2
-            for (sx in 0 until sampleWidth) {
-                val color = bitmap.getPixel(left + sx * 2, y)
+        val rowHits = IntArray(height)
+        val colHits = IntArray(width)
+        var totalHits = 0
+        for (y in 0 until height step 2) {
+            for (x in 0 until width step 2) {
+                val color = bitmap.getPixel(left + x, top + y)
                 val r = android.graphics.Color.red(color)
                 val g = android.graphics.Color.green(color)
                 val b = android.graphics.Color.blue(color)
-                mask[sy * sampleWidth + sx] =
-                    r in 185..250 && g in 185..250 && b in 200..255 &&
-                    b >= r + 2 && kotlin.math.abs(r - g) < 24
-            }
-        }
-
-        val visited = BooleanArray(total)
-        val queue = IntArray(total)
-        val dotCentersX = ArrayList<Int>()
-        val dotCentersY = ArrayList<Int>()
-        for (index in 0 until total) {
-            if (!mask[index] || visited[index]) continue
-            var head = 0
-            var tail = 0
-            queue[tail++] = index
-            visited[index] = true
-            var minX = sampleWidth
-            var maxX = -1
-            var minY = sampleHeight
-            var maxY = -1
-            var sumX = 0
-            var sumY = 0
-            var area = 0
-            while (head < tail) {
-                val current = queue[head++]
-                val x = current % sampleWidth
-                val y = current / sampleWidth
-                minX = minOf(minX, x); maxX = maxOf(maxX, x)
-                minY = minOf(minY, y); maxY = maxOf(maxY, y)
-                sumX += x; sumY += y; area++
-                for (dy in -1..1) for (dx in -1..1) {
-                    if (dx == 0 && dy == 0) continue
-                    val nx = x + dx
-                    val ny = y + dy
-                    if (nx !in 0 until sampleWidth || ny !in 0 until sampleHeight) continue
-                    val next = ny * sampleWidth + nx
-                    if (mask[next] && !visited[next]) {
-                        visited[next] = true
-                        queue[tail++] = next
-                    }
+                if (r in 185..250 && g in 185..250 && b in 200..255 &&
+                    b >= r + 2 && kotlin.math.abs(r - g) < 24) {
+                    rowHits[y]++
+                    colHits[x]++
+                    totalHits++
                 }
             }
-            val boxW = maxX - minX + 1
-            val boxH = maxY - minY + 1
-            // Keep only compact, dot-like components. Long lines and their
-            // intersections are deliberately rejected.
-            if (area in 2..14 && boxW <= 5 && boxH <= 5 &&
-                boxW.toFloat() / boxH.toFloat() in 0.45f..2.2f) {
-                dotCentersX.add(sumX / area)
-                dotCentersY.add(sumY / area)
-            }
         }
-
-        fun groupCenters(values: List<Int>): List<Pair<Int, Int>> {
-            if (values.isEmpty()) return emptyList()
-            val sorted = values.sorted()
-            val groups = ArrayList<Pair<Int, Int>>()
-            var sum = sorted[0]
-            var count = 1
-            var center = sorted[0]
-            for (i in 1 until sorted.size) {
-                if (sorted[i] - center <= 2) {
-                    sum += sorted[i]
-                    count++
-                    center = sum / count
-                } else {
-                    groups.add(center to count)
-                    sum = sorted[i]
-                    count = 1
-                    center = sorted[i]
-                }
-            }
-            groups.add(center to count)
-            return groups
-        }
-
-        val rowGroups = groupCenters(dotCentersY)
-        val colGroups = groupCenters(dotCentersX)
-        val rowsWithDots = rowGroups.filter { it.second >= 3 }
-        val colsWithDots = colGroups.filter { it.second >= 3 }
-
-        fun regular(groups: List<Pair<Int, Int>>, dimension: Int): Boolean {
-            if (groups.size < 6) return false
-            val span = groups.last().first - groups.first().first
-            if (span < dimension * 0.45f) return false
-            val gaps = (1 until groups.size).map { groups[it].first - groups[it - 1].first }
-                .filter { it >= 3 }.sorted()
-            if (gaps.size < 5) return false
-            val pitch = gaps[gaps.size / 2].toFloat()
-            if (pitch < 4f) return false
-            val consistent = gaps.count { it.toFloat() in (pitch * 0.62f)..(pitch * 1.45f) }
-            return consistent.toFloat() / gaps.size >= 0.72f
-        }
-
-        val enoughDots = dotCentersX.size >= 30 &&
-            rowsWithDots.size >= 6 && colsWithDots.size >= 6
-        val fullDotGrid = enoughDots &&
-            regular(rowsWithDots, sampleHeight) &&
-            regular(colsWithDots, sampleWidth)
+        val rowThreshold = (width * 0.035f).toInt().coerceAtLeast(10)
+        val colThreshold = (height * 0.035f).toInt().coerceAtLeast(10)
+        val activeRows = rowHits.count { it >= rowThreshold }
+        val activeCols = colHits.count { it >= colThreshold }
+        val visible = totalHits >= 260 && activeRows >= 4 && activeCols >= 4
         appendLog(
-            "격자 점 판정: dots=${dotCentersX.size} rows=${rowsWithDots.size} " +
-                "cols=${colsWithDots.size} full=$fullDotGrid"
+            "격자 선 판정: pixels=$totalHits rows=$activeRows cols=$activeCols visible=$visible"
         )
-        return fullDotGrid
+        return visible
     }
 
     private fun processAutoPlay(
