@@ -50,24 +50,24 @@ object TrackAnalyzer {
             val r = android.graphics.Color.red(color)
             val g = android.graphics.Color.green(color)
             val b = android.graphics.Color.blue(color)
-            darkInk[i] = r < 75 && g < 75 && b < 110
+            // Include anti-aliased edges and slightly softened strokes. The
+            // previous 75/75/110 cutoff was too strict for thin diagonal walls
+            // after screen scaling and could leave a false-clear ray.
+            darkInk[i] = r < 110 && g < 110 && b < 145
         }
 
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
         // DetectedArrow coordinates are the center of the triangular head.
         // Begin just beyond its tip, then scan the straight exit lane to edge.
-        val tipOffset = 13.5f * scale
-        // Sample the exit ray more densely and accept the two dark tube
-        // edges that form an outlined obstacle. Requiring halfWidth hits
-        // missed real blockers because maze tracks are hollow outlines,
-        // not solid strokes. Two adjacent ray samples still reject isolated
-        // antialiasing specks while detecting narrow crossings reliably.
-        val step = max(0.75f, 0.75f * scale)
-        // Check a slightly wider lane because the game draws obstacle tracks
-        // as hollow/anti-aliased outlines. Two dark pixels across the lane
-        // are enough to mark a crossing; requiring multiple consecutive
-        // samples along the ray can miss a thin diagonal wall.
-        val halfWidth = max(3, (4f * scale).toInt())
+        val tipOffset = 17f * scale
+        // Start beyond the triangular head and scan densely to the board edge.
+        // The maze walls are outlined tubes, so a cross-section may contain
+        // two separated dark edges rather than a solid run of pixels.
+        val step = max(0.65f, 0.65f * scale)
+        // Widen the perpendicular sampling lane to tolerate small head-center
+        // errors and diagonal/anti-aliased walls. Keep a two-hit requirement:
+        // a single isolated dark pixel must not classify a path as blocked.
+        val halfWidth = max(7, (10f * scale).toInt())
         val blockerSamples = 2
 
         fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean {
@@ -101,19 +101,14 @@ object TrackAnalyzer {
             }.coerceAtLeast(0f)
 
             var blockedAt: Float? = null
-            var d = 2f * scale
-            var consecutiveStrokeSamples = 0
-            var firstStrokeSample = 0f
-            // A real obstacle can cross the exit lane at only one narrow
-            // point (especially a diagonal segment). With dense sampling and
-            // a 2-pixel cross-lane threshold, one confirmed cross-section is
-            // sufficient; do not require two consecutive positions.
+            var d = 1f * scale
+            // A wall may cross the exit lane at only one narrow point.
+            // Evaluate each cross-section independently; do not require
+            // consecutive hits along the ray, which misses diagonal walls.
             while (d < maxDistance && blockedAt == null) {
                 val x = (localX + dx * d).toInt()
                 val y = (localY + dy * d).toInt()
-                if (hasDarkStroke(x, y, dx, dy)) {
-                    blockedAt = d
-                }
+                if (hasDarkStroke(x, y, dx, dy)) blockedAt = d
                 d += step
             }
 
