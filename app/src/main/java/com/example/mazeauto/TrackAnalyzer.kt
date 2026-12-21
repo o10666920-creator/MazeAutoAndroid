@@ -62,8 +62,12 @@ object TrackAnalyzer {
         // missed real blockers because maze tracks are hollow outlines,
         // not solid strokes. Two adjacent ray samples still reject isolated
         // antialiasing specks while detecting narrow crossings reliably.
-        val step = max(1f, 1.0f * scale)
-        val halfWidth = max(2, (3f * scale).toInt())
+        val step = max(0.75f, 0.75f * scale)
+        // Check a slightly wider lane because the game draws obstacle tracks
+        // as hollow/anti-aliased outlines. Two dark pixels across the lane
+        // are enough to mark a crossing; requiring multiple consecutive
+        // samples along the ray can miss a thin diagonal wall.
+        val halfWidth = max(3, (4f * scale).toInt())
         val blockerSamples = 2
 
         fun hasDarkStroke(x: Int, y: Int, dx: Float, dy: Float): Boolean {
@@ -100,18 +104,15 @@ object TrackAnalyzer {
             var d = 2f * scale
             var consecutiveStrokeSamples = 0
             var firstStrokeSample = 0f
-            // Ignore isolated dark samples caused by antialiasing or tiny
-            // intersections. A real wall crossing persists over adjacent
-            // samples along the ray because the rendered stroke has thickness.
+            // A real obstacle can cross the exit lane at only one narrow
+            // point (especially a diagonal segment). With dense sampling and
+            // a 2-pixel cross-lane threshold, one confirmed cross-section is
+            // sufficient; do not require two consecutive positions.
             while (d < maxDistance && blockedAt == null) {
                 val x = (localX + dx * d).toInt()
                 val y = (localY + dy * d).toInt()
                 if (hasDarkStroke(x, y, dx, dy)) {
-                    if (consecutiveStrokeSamples == 0) firstStrokeSample = d
-                    consecutiveStrokeSamples++
-                    if (consecutiveStrokeSamples >= 2) blockedAt = firstStrokeSample
-                } else {
-                    consecutiveStrokeSamples = 0
+                    blockedAt = d
                 }
                 d += step
             }
