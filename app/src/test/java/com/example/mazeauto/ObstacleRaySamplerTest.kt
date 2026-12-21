@@ -58,4 +58,45 @@ class ObstacleRaySamplerTest {
             )
         )
     }
+
+    @Test
+    fun rejectsZeroLengthRayInsteadOfMarkingItClear() {
+        assertFalse(
+            TrackAnalyzer.isRayObservable(
+                localX = 50f, localY = 99f, maxDistance = 0f,
+                width = 100, height = 100, minimumDistance = 8f
+            )
+        )
+    }
+
+    @Test
+    fun rejectsRayTooShortToInspect() {
+        assertFalse(
+            TrackAnalyzer.isRayObservable(
+                localX = 50f, localY = 95f, maxDistance = 4f,
+                width = 100, height = 100, minimumDistance = 8f
+            )
+        )
+    }
+
+    @Test
+    fun rejectsArrowTipOutsideBoard() {
+        assertFalse(
+            TrackAnalyzer.isRayObservable(
+                localX = 50f, localY = 101f, maxDistance = 0f,
+                width = 100, height = 100, minimumDistance = 8f
+            )
+        )
+    }
+
+    @Test
+    fun acceptsRayWithEnoughObservableDistance() {
+        assertTrue(
+            TrackAnalyzer.isRayObservable(
+                localX = 50f, localY = 50f, maxDistance = 40f,
+                width = 100, height = 100, minimumDistance = 8f
+            )
+        )
+    }
+
 }
