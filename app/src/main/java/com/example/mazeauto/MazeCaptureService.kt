@@ -355,12 +355,12 @@ updateNotification("화면 캡처가 시작되었습니다.")
 
             if (gridAnalysisEnabled && stageStartedAt > 0L) {
                 val stageElapsed = System.currentTimeMillis() - stageStartedAt
-                if (stageElapsed >= 90_000L) {
+                if (stageElapsed >= 300_000L) {
                     autoPlayEnabled = false
                     gridAnalysisEnabled = false
                     gridRebuildPending = false
                     pendingTap = null
-                    autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 90초"
+                    autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 300초"
                     updateNotification(autoPlayStatus)
                     return
                 }
@@ -1078,11 +1078,11 @@ updateNotification("화면 캡처가 시작되었습니다.")
             return
         }
 
-        if (stageStartedAt > 0L && System.currentTimeMillis() - stageStartedAt >= 90_000L) {
+        if (stageStartedAt > 0L && System.currentTimeMillis() - stageStartedAt >= 300_000L) {
             autoPlayEnabled = false
             gridAnalysisEnabled = false
             pendingTap = null
-            autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 90초"
+            autoPlayStatus = "단계 시간 초과 · 전체 화살촉 제거 ${removedArrowCount}/${initialArrowCount}개 · 300초"
             updateNotification(autoPlayStatus)
             return
         }
@@ -1699,15 +1699,15 @@ updateNotification("화면 캡처가 시작되었습니다.")
         overlayToggleButton?.text = if (running) "자동클릭 정지" else "자동클릭 시작"
         status.visibility = View.VISIBLE
         val stageElapsed = if (stageStartedAt > 0L) System.currentTimeMillis() - stageStartedAt else 0L
-        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(90.0)
+        val stageSeconds = (stageElapsed / 1000.0).coerceAtMost(300.0)
         status.text = if (overlayCollapsed) {
-            "${if (running) "실행 중" else "대기"} · 제거 $removedArrowCount/$initialArrowCount · 단계 ${"%.1f".format(stageSeconds)}/90초 · 분석 ${lastAnalysisDurationMs}ms"
+            "${if (running) "실행 중" else "대기"} · 제거 $removedArrowCount/$initialArrowCount · 단계 ${"%.1f".format(stageSeconds)}/300초 · 분석 ${lastAnalysisDurationMs}ms"
         } else {
             "상태: ${if (running) "실행 중" else "대기"}\n" +
                 "$message\n" +
                 "화살표: $currentArrowCount / 시작 $initialArrowCount\n" +
                 "제거 완료: $removedArrowCount\n" +
-                "단계 경과: ${"%.1f".format(stageSeconds)}/90초\n" +
+                "단계 경과: ${"%.1f".format(stageSeconds)}/300초\n" +
                 "최근 분석: ${lastAnalysisDurationMs}ms (제한 5초)\n" +
                 "격자: ${if (gridRebuildPending) "재생성 중" else if (gridAnalysisEnabled) "분석 중" else "준비 중"}"
         }
