@@ -1088,15 +1088,27 @@ updateNotification("화면 캡처가 시작되었습니다.")
             appendLog("후보#$index ${check.arrow.direction} 좌표=${check.arrow.x.toInt()},${check.arrow.y.toInt()} 신뢰도=${"%.3f".format(check.arrow.confidence)} 통과=${check.clear} 광선끝=${check.endX.toInt()},${check.endY.toInt()}")
         }
         appendLog("경로 검사: 전체 ${pathChecks.size}, 통과 $clearCount, 차단 $blockedCount, 미확인 ${pathChecks.count { it.clear == null }}")
-        val selectedCheck = AutoPlayCandidateSelector.select(pathChecks)
+        // A path-safe candidate can still have an imprecise head center.
+        // Try the remaining path-safe arrows before stopping the whole stage.
+        // This prevents one low-ink detection from blocking every later arrow.
+        val selectedCheck = pathChecks
+            .asSequence()
+            .filter { it.clear == true && it.arrow.confidence >= 0.58 }
+            .sortedByDescending { it.arrow.confidence }
+            .firstOrNull { countArrowHeadInk(bitmap, it.arrow, bounds) >= 8 }
         val candidate = selectedCheck?.arrow
         if (selectedCheck != null) {
             appendLog("안전 후보 확정: 통과=true · 방향=${candidate?.direction} · 좌표=${candidate?.x?.toInt()},${candidate?.y?.toInt()} · 광선 시작=${selectedCheck.startX.toInt()},${selectedCheck.startY.toInt()} · 광선 끝=${selectedCheck.endX.toInt()},${selectedCheck.endY.toInt()}")
         }
 
         if (candidate == null) {
-            appendLog("클릭 보류: 안전 후보 없음 · 통과 $clearCount · 차단 $blockedCount")
-            autoPlayStatus = "안전한 제거 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 계산 순서 후보 ${solution.orderedArrowIds.size}개 (터치 보류)"
+            val safePathCount = pathChecks.count { it.clear == true && it.arrow.confidence >= 0.58 }
+            appendLog("클릭 보류: 화살촉 픽셀 기준을 통과한 안전 후보 없음 · 안전경로 $safePathCount · 통과 $clearCount · 차단 $blockedCount")
+            autoPlayStatus = if (safePathCount > 0) {
+                "안전 경로는 있으나 화살촉 픽셀 부족 · 다음 화면 프레임에서 재확인"
+            } else {
+                "안전한 제거 후보 없음 · 통과 $clearCount / 차단 $blockedCount · 터치 보류"
+            }
             updateNotification(autoPlayStatus)
             return
         }
@@ -1114,9 +1126,10 @@ updateNotification("화면 캡처가 시작되었습니다.")
         pendingArrowInkBefore = countArrowHeadInk(bitmap, candidate, bounds)
         appendLog("클릭 전 화살촉 픽셀 수: $pendingArrowInkBefore")
         if (pendingArrowInkBefore < 8) {
-            appendLog("클릭 중단: 화살촉 픽셀 부족 ($pendingArrowInkBefore)")
-            autoPlayEnabled = false
-            autoPlayStatus = "제거 검증 기준 부족 · 화살촉 픽셀 확인 실패 · 클릭 중단"
+            // A fresh frame may shift the detector center by a few pixels.
+            // Do not permanently disable autoplay on this single-frame mismatch.
+            appendLog("클릭 보류: 화살촉 픽셀 부족 ($pendingArrowInkBefore) · 다음 프레임에서 재검증")
+            autoPlayStatus = "화살촉 픽셀 부족 · 새 프레임에서 재검증 중"
             updateNotification(autoPlayStatus)
             return
         }
