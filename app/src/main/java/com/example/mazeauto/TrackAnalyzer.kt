@@ -99,9 +99,10 @@ object TrackAnalyzer {
             // inspected an exit lane. Treat it as unknown/blocked, never clear.
             // This prevents maxDistance == 0 from becoming a false-safe path.
             val minimumObservableDistance = max(8f * scale, step * 4f)
-            val rayObservable = localX >= 0f && localX < bounds.width &&
-                localY >= 0f && localY < bounds.height &&
-                maxDistance >= minimumObservableDistance
+            val rayObservable = isRayObservable(
+                localX, localY, maxDistance, bounds.width, bounds.height,
+                minimumObservableDistance
+            )
 
             var blockedAt: Float? = null
             var d = 1f * scale
@@ -126,6 +127,18 @@ object TrackAnalyzer {
             )
         }
     }
+
+    internal fun isRayObservable(
+        localX: Float,
+        localY: Float,
+        maxDistance: Float,
+        width: Int,
+        height: Int,
+        minimumDistance: Float
+    ): Boolean = width > 0 && height > 0 &&
+        localX >= 0f && localX < width &&
+        localY >= 0f && localY < height &&
+        maxDistance.isFinite() && maxDistance >= minimumDistance && minimumDistance > 0f
 
     fun findOpenArrows(
         arrows: List<DetectedArrow>,
