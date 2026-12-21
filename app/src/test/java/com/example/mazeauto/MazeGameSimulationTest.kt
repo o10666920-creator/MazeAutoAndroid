@@ -200,4 +200,19 @@ class MazeGameSimulationTest {
         assertEquals(null, AutoPlayCandidateSelector.select(listOf(lowConfidence)))
     }
 
+    @Test
+    fun nextStageRequiresTwoConsecutiveNonEmptyDetectionsAndResetsOnEmptyFrame() {
+        val gate = NextStageGate(requiredFrames = 2)
+
+        assertFalse(gate.observe(0))
+        assertFalse(gate.observe(157))
+        assertTrue(gate.observe(157))
+
+        gate.reset()
+        assertFalse(gate.observe(42))
+        assertFalse(gate.observe(0))
+        assertFalse(gate.observe(42))
+        assertTrue(gate.observe(42))
+    }
+
 }
