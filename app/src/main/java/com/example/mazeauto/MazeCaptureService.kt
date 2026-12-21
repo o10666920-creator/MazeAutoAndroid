@@ -375,7 +375,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                         gridMissingFrames = 0
                     } else {
                         pendingWaitFrames++
-                        if (pendingWaitFrames >= 3) {
+                        if (pendingWaitFrames >= 8) {
                             val inkBefore = pendingArrowInkBefore
                             // Gesture dispatch is not proof of game-level removal.
                             // Discard cached vision/path data and retry once from a fresh frame.
@@ -391,7 +391,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                             pathRefreshNeeded = true
                             stableFrames = 0
                             previousStableArrows = emptyList()
-                            appendLog("화살촉 제거 검증 실패: 잉크 $inkBefore→$inkAfter, 실패횟수=$tapVerificationFailures")
+                            appendLog("화살촉 제거 검증 실패(8프레임): 삼각형 잉크 $inkBefore→$inkAfter, 실패횟수=$tapVerificationFailures")
                             if (tapVerificationFailures >= 2) {
                                 autoPlayEnabled = false
                                 gridAnalysisEnabled = false
@@ -586,30 +586,50 @@ updateNotification("화면 캡처가 시작되었습니다.")
         bounds: MazeBoardBounds
     ): Int {
         if (bitmap.isRecycled || bounds.width <= 0) return 0
+        // ArrowVision's match center is the center of a small triangular
+        // head template. Count only pixels inside that triangle, not the
+        // surrounding square: maze walls and neighboring shafts otherwise
+        // make the "head still exists" count increase after a real removal.
         val scale = (bounds.width.toFloat() / 840f).coerceIn(0.5f, 3f)
-        val radius = (9f * scale).toInt().coerceAtLeast(5)
-        val left = (arrow.x.toInt() - radius).coerceIn(0, bitmap.width - 1)
-        val top = (arrow.y.toInt() - radius).coerceIn(0, bitmap.height - 1)
-        val right = (arrow.x.toInt() + radius).coerceIn(left + 1, bitmap.width)
-        val bottom = (arrow.y.toInt() + radius).coerceIn(top + 1, bitmap.height)
+        val half = 6.1f * scale
+        val cx = arrow.x
+        val cy = arrow.y
+        val radius = (7.2f * scale).toInt().coerceAtLeast(5)
+        val left = (cx.toInt() - radius).coerceIn(0, bitmap.width - 1)
+        val top = (cy.toInt() - radius).coerceIn(0, bitmap.height - 1)
+        val right = (cx.toInt() + radius).coerceIn(left + 1, bitmap.width)
+        val bottom = (cy.toInt() + radius).coerceIn(top + 1, bitmap.height)
         val width = right - left
         val height = bottom - top
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, left, top, width, height)
-        return pixels.count { color ->
-            val red = Color.red(color)
-            val green = Color.green(color)
-            val blue = Color.blue(color)
-            val darkArrow = red < 85 && green < 85 && blue < 115
-            // A tapped arrow may turn red while remaining on the board.
-            // Count that as still present, not as a successful removal.
-            val selectedRedArrow = red > 145 &&
-                red > green * 1.35 &&
-                red > blue * 1.25 &&
-                green < 145 &&
-                blue < 155
-            darkArrow || selectedRedArrow
+        var ink = 0
+        for (py in top until bottom) {
+            for (px in left until right) {
+                val dx = (px + 0.5f) - cx
+                val dy = (py + 0.5f) - cy
+                val insideHead = when (arrow.direction) {
+                    Direction.RIGHT -> dx in -half..half && kotlin.math.abs(dy) <= (dx + half) * 0.5f
+                    Direction.LEFT -> dx in -half..half && kotlin.math.abs(dy) <= (half - dx) * 0.5f
+                    Direction.DOWN -> dy in -half..half && kotlin.math.abs(dx) <= (dy + half) * 0.5f
+                    Direction.UP -> dy in -half..half && kotlin.math.abs(dx) <= (half - dy) * 0.5f
+                }
+                if (!insideHead) continue
+                val color = pixels[(py - top) * width + (px - left)]
+                val red = Color.red(color)
+                val green = Color.green(color)
+                val blue = Color.blue(color)
+                val darkArrow = red < 105 && green < 105 && blue < 140
+                // A selected red head is still present and must not count as removed.
+                val selectedRedArrow = red > 135 &&
+                    red > green * 1.25 &&
+                    red > blue * 1.20 &&
+                    green < 165 &&
+                    blue < 175
+                if (darkArrow || selectedRedArrow) ink++
+            }
         }
+        return ink
     }
 
     private fun finishCachedArrowRemoval(status: String) {
