@@ -1130,7 +1130,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 // with other independently clear arrows; retry this one only
                 // after a confirmed removal changes the board.
                 stableFrames = 2
-                autoPlayStatus = "제거 실패 화살촉 ${failedArrowKeys.size}개 보류 · 다른 안전 후보 탐색"
+                autoPlayStatus = "제거 실패 화살촉 ${failedArrowPositions.size}개 보류 · 다른 안전 후보 탐색"
                 updateNotification(autoPlayStatus)
             }
             return
