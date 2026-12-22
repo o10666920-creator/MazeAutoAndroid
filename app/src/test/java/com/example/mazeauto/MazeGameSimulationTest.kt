@@ -141,6 +141,13 @@ class MazeGameSimulationTest {
     }
 
     @Test
+    fun zoomBaselineRebasesWhenFirstLockWasOnlyAnInnerFragment() {
+        assertTrue(ZoomScaleVerifier.needsBaselineRebase(460, 774, 1142, 1668))
+        assertFalse(ZoomScaleVerifier.needsBaselineRebase(1142, 1668, 1100, 1600))
+        assertFalse(ZoomScaleVerifier.needsBaselineRebase(0, 774, 1142, 1668))
+    }
+
+    @Test
     fun repeatedZoomAttemptsDoNotWeakenOriginalScaleThreshold() {
         val originalWidth = 1500
         val originalHeight = 2000
