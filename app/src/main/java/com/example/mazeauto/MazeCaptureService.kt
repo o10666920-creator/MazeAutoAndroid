@@ -83,6 +83,7 @@ class MazeCaptureService : Service() {
     private var zoomWaitFrames = 0
     private var zoomOriginalBoardWidth = 0
     private var zoomOriginalBoardHeight = 0
+    private var zoomBaselineReacquired = false
     private var zoomAttempts = 0
     private var lastAnalysisAt = 0L
     private var lastPipelineFrameAt = 0L
@@ -163,6 +164,7 @@ class MazeCaptureService : Service() {
             zoomWaitFrames = 0
             zoomOriginalBoardWidth = 0
             zoomOriginalBoardHeight = 0
+            zoomBaselineReacquired = false
             zoomAttempts = 0
             autoPlayStatus = "미로 로딩 감지 · 전체 화면 맞춤 준비"
             initialArrowCount = 0
@@ -919,6 +921,28 @@ updateNotification("화면 캡처가 시작되었습니다.")
                     appendLog("줌 제스처 콜백: 성공=$success · 시도=$zoomAttempts · 기준=${zoomOriginalBoardWidth}x${zoomOriginalBoardHeight}")
                     updateNotification(autoPlayStatus)
                 }
+                return
+            }
+
+            // A first bounds lock can capture only a dense inner fragment of a
+            // clipped board. If the post-gesture bounds suddenly grow far beyond
+            // that baseline, the baseline was not the board's outer extent.
+            // Rebase once and restart the zoom attempts; never interpret growth
+            // as a successful zoom or allow grid/arrow actions from it.
+            if (!zoomBaselineReacquired && ZoomScaleVerifier.needsBaselineRebase(
+                    zoomOriginalBoardWidth, zoomOriginalBoardHeight,
+                    bounds.width, bounds.height
+                )) {
+                zoomOriginalBoardWidth = bounds.width
+                zoomOriginalBoardHeight = bounds.height
+                zoomBaselineReacquired = true
+                zoomAttempts = 0
+                zoomGestureSent = false
+                zoomWaitFrames = 0
+                MazeFramePipeline.resetBoardBounds()
+                appendLog("줌 기준 재보정: 초기 미로판 일부만 검출됨 · 새 기준 ${zoomOriginalBoardWidth}x${zoomOriginalBoardHeight} · 핀치 재시작")
+                autoPlayStatus = "미로판 전체 경계 재확인 · 줌 기준 재보정"
+                updateNotification(autoPlayStatus)
                 return
             }
 

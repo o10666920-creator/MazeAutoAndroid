@@ -188,6 +188,20 @@ object MazeFramePipeline {
  * The baseline must remain unchanged across retries.
  */
 object ZoomScaleVerifier {
+    /** Rebase only when the new measurement is too large to be a real zoom-out. */
+    fun needsBaselineRebase(
+        baselineWidth: Int,
+        baselineHeight: Int,
+        measuredWidth: Int,
+        measuredHeight: Int,
+        expansionFactor: Float = 1.15f
+    ): Boolean {
+        if (baselineWidth <= 0 || baselineHeight <= 0 ||
+            measuredWidth <= 0 || measuredHeight <= 0) return false
+        return measuredWidth > baselineWidth * expansionFactor ||
+            measuredHeight > baselineHeight * expansionFactor
+    }
+
     fun isVerified(
         baselineWidth: Int,
         baselineHeight: Int,
