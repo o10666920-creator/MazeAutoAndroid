@@ -863,6 +863,28 @@ updateNotification("화면 캡처가 시작되었습니다.")
                 return
             }
 
+            // Re-evaluate a suspiciously small first lock BEFORE starting
+            // another pinch attempt. Otherwise the retry branch returns early
+            // and the baseline-rebase check below is skipped repeatedly.
+            if (zoomAttempts > 0 && !zoomBaselineReacquired &&
+                ZoomScaleVerifier.needsBaselineRebase(
+                    zoomOriginalBoardWidth, zoomOriginalBoardHeight,
+                    bounds.width, bounds.height
+                )) {
+                zoomOriginalBoardWidth = bounds.width
+                zoomOriginalBoardHeight = bounds.height
+                zoomBaselineReacquired = true
+                zoomAttempts = 0
+                zoomGestureSent = false
+                zoomGestureInFlight = false
+                zoomWaitFrames = 0
+                appendLog("줌 기준 재보정: 재시도 전 경계 확장 감지 · 새 기준 ${zoomOriginalBoardWidth}x${zoomOriginalBoardHeight}")
+                autoPlayStatus = "미로판 경계 재보정 · 새 기준으로 줌 재시작"
+                updateNotification(autoPlayStatus)
+                MazeFramePipeline.resetBoardBounds()
+                return
+            }
+
             if (!zoomGestureSent) {
                 val accessibility = MazeAccessibilityService.instance
                 if (accessibility == null) {
@@ -929,7 +951,7 @@ updateNotification("화면 캡처가 시작되었습니다.")
             // that baseline, the baseline was not the board's outer extent.
             // Rebase once and restart the zoom attempts; never interpret growth
             // as a successful zoom or allow grid/arrow actions from it.
-            if (!zoomBaselineReacquired && ZoomScaleVerifier.needsBaselineRebase(
+            if (false && !zoomBaselineReacquired && ZoomScaleVerifier.needsBaselineRebase(
                     zoomOriginalBoardWidth, zoomOriginalBoardHeight,
                     bounds.width, bounds.height
                 )) {
