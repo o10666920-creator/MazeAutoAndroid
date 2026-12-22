@@ -134,8 +134,10 @@ class MazeGameSimulationTest {
         assertFalse(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1400, 1860))
         // A genuine reduction on both axes is accepted.
         assertTrue(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1280, 1680))
-        // Both axes must pass; one-axis-only shrink is not enough.
-        assertFalse(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1200, 1800))
+        // A clipped board may be pinned to the viewport on one axis.
+        assertTrue(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1434, 1600))
+        // One-axis shrink is rejected if the other axis materially expands.
+        assertFalse(ZoomScaleVerifier.isVerified(baselineWidth, baselineHeight, 1434, 2050))
         // Invalid measurements are never accepted.
         assertFalse(ZoomScaleVerifier.isVerified(0, baselineHeight, 900, 1200))
     }

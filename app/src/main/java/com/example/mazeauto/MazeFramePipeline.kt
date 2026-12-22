@@ -211,7 +211,15 @@ object ZoomScaleVerifier {
     ): Boolean {
         if (baselineWidth <= 0 || baselineHeight <= 0 ||
             measuredWidth <= 0 || measuredHeight <= 0) return false
-        return measuredWidth <= baselineWidth * minimumScale &&
-            measuredHeight <= baselineHeight * minimumScale
+        // A board can remain clipped against one screen edge while zooming.
+        // Accept a clear reduction on either axis when the other axis does not
+        // materially expand; requiring both axes to shrink rejects real zooms
+        // when the board width is pinned to the viewport.
+        val widthShrunk = measuredWidth <= baselineWidth * minimumScale
+        val heightShrunk = measuredHeight <= baselineHeight * minimumScale
+        val noMaterialExpansion =
+            measuredWidth <= baselineWidth * 1.05f &&
+            measuredHeight <= baselineHeight * 1.05f
+        return noMaterialExpansion && (widthShrunk || heightShrunk)
     }
 }
